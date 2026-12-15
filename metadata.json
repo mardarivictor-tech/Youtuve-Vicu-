@@ -1,0 +1,6 @@
+{
+  "name": "Smart Media Control",
+  "description": "Background YouTube media controller with automatic call pause and Gemini AI volume ducking.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

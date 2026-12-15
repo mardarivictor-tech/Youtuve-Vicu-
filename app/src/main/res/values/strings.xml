@@ -1,0 +1,75 @@
+<resources>
+    <string name="app_name">Smart Media Control</string>
+
+    <!-- Header & Status -->
+    <string name="status_service_active">Serviciu activ în fundal (Autostart)</string>
+    <string name="status_service_stopped">Serviciu oprit</string>
+    <string name="cd_settings_button">Setări serviciu și permisiuni</string>
+
+    <!-- Search -->
+    <string name="search_placeholder">Caută sau pune link YouTube…</string>
+    <string name="cd_search_icon">Caută pe YouTube</string>
+    <string name="cd_clear_search">Șterge căutarea</string>
+
+    <!-- Player & Media Controls -->
+    <string name="control_repeat">Repetă</string>
+    <string name="control_rewind">-10s</string>
+    <string name="control_forward">+10s</string>
+    <string name="control_stop">Stop</string>
+    <string name="cd_play">Redă</string>
+    <string name="cd_pause">Pauză</string>
+    <string name="cd_loop_toggle">Activează sau dezactivează repetarea</string>
+    <string name="cd_rewind_10s">Derulează înapoi cu 10 secunde</string>
+    <string name="cd_forward_10s">Derulează înainte cu 10 secunde</string>
+    <string name="cd_stop_playback">Oprește redarea</string>
+    <string name="player_service_stopped_title">Serviciul de redare este oprit</string>
+    <string name="player_service_stopped_subtitle">Pornește serviciul pentru a reda YouTube în fundal și cu ecranul blocat.</string>
+    <string name="player_ready_title">Player YouTube pregătit</string>
+    <string name="player_ready_subtitle">Caută mai sus, lipește un link YouTube sau deschide direct.</string>
+    <string name="action_open_youtube">Deschide YouTube</string>
+    <string name="action_quick_relax_music">Muzică relaxantă</string>
+
+    <!-- Volume Card -->
+    <string name="section_volume_control">CONTROL VOLUM</string>
+    <string name="label_current_volume">Volum curent: %1$d%%</string>
+    <string name="cd_volume_down">Scade volumul</string>
+    <string name="cd_volume_up">Crește volumul</string>
+    <string name="badge_gemini_ducking">Gemini AI activ · Volum redus</string>
+
+    <!-- Automation Card -->
+    <string name="section_auto_system">SISTEM AUTOMAT (APELURI &amp; GEMINI AI)</string>
+    <string name="label_gemini_volume">Volum YouTube cu Gemini: %1$d%%</string>
+    <string name="caption_gemini_and_calls">Muzica scade automat la %1$d%% când vorbești cu Gemini Live și se pune pe pauză la apeluri telefonice</string>
+    <string name="toggle_auto_pause_call">Pauză automată la apel</string>
+    <string name="toggle_gemini_ducking">Scade volumul cu Gemini AI</string>
+    <string name="toggle_auto_loop">Repetare automată (Loop video)</string>
+    <string name="badge_call_paused">Apel în curs · Redare în pauză</string>
+
+    <!-- Bottom Service Button -->
+    <string name="action_stop_service">Oprește serviciul</string>
+    <string name="action_start_service">Pornește serviciul</string>
+
+    <!-- Settings Modal -->
+    <string name="settings_title">Setări &amp; Sistem</string>
+    <string name="settings_autostart_label">Pornire automată la repornire (Autostart)</string>
+    <string name="settings_autostart_desc">Pornește serviciul de fundal automat după repornirea telefonului</string>
+    <string name="settings_permissions_title">PERMISIUNI SISTEM</string>
+    <string name="permission_phone_state">Stare apeluri telefonice</string>
+    <string name="permission_phone_state_desc">Necesară pentru pauza automată la apel și reluare după 1.5s</string>
+    <string name="permission_notifications">Notificări serviciu fundal</string>
+    <string name="permission_notifications_desc">Menține notificarea activă pentru redare neîntreruptă</string>
+    <string name="permission_granted">Acordată</string>
+    <string name="permission_request">Acordă</string>
+    <string name="settings_open_app_settings">Deschide setările aplicației</string>
+    <string name="settings_reload_youtube">Reîncarcă pagina YouTube</string>
+    <string name="settings_close">Închide</string>
+
+    <!-- Notification -->
+    <string name="notification_channel_name">Redare Media în Fundal</string>
+    <string name="notification_channel_desc">Menține redarea YouTube activă cu ecranul blocat și controlează volumul inteligent</string>
+    <string name="notification_title">Smart Media Control</string>
+    <string name="notification_playing">Redare activă în fundal</string>
+    <string name="notification_paused">În pauză · Serviciu activ</string>
+    <string name="notification_ducking">Volum redus pentru Gemini AI</string>
+    <string name="notification_call_paused">Pauză automată la apel</string>
+</resources>

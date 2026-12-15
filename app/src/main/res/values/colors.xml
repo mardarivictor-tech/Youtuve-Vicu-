@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="smc_background">#0F171E</color>
+    <color name="smc_card">#18232C</color>
+    <color name="smc_accent">#38D9C0</color>
+    <color name="smc_red">#E74C3C</color>
+</resources>
