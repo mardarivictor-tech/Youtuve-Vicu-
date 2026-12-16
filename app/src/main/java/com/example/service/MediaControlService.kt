@@ -208,10 +208,10 @@ class MediaControlService : Service(), BackgroundYouTubeWebView.PlaybackListener
         }
     }
 
-    fun loadSearchOrUrl(rawInput: String) {
+    fun loadSearchOrUrl(rawInput: String, autoPlayOnLoad: Boolean = false) {
         val view = ensureWebView()
         initialUrlLoaded = true
-        view.loadYouTubeInput(rawInput)
+        view.loadYouTubeInput(rawInput, autoPlayOnLoad = autoPlayOnLoad)
     }
 
     fun reloadPlayer() {
@@ -228,7 +228,7 @@ class MediaControlService : Service(), BackgroundYouTubeWebView.PlaybackListener
         wasPlayingBeforeCall = false
         val view = webView
         if (view == null) {
-            loadSearchOrUrl(currentSettings.lastUrl)
+            loadSearchOrUrl(currentSettings.lastUrl, autoPlayOnLoad = true)
         } else {
             view.togglePlayPause()
         }
