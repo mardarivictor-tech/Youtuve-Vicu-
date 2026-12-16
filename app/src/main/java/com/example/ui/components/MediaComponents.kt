@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -36,6 +37,10 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Forward10
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlayCircleOutline
@@ -286,185 +291,278 @@ fun YouTubeSearchBar(
 fun EmbeddedYouTubePlayerCard(
     isServiceRunning: Boolean,
     isWebViewLoaded: Boolean,
+    isHostingWebView: Boolean,
     isPageLoading: Boolean,
+    isPlaying: Boolean,
+    currentTitle: String,
     onStartService: () -> Unit,
     onQuickLoad: (String) -> Unit,
+    onExpandClick: () -> Unit,
+    onFullscreenClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .aspectRatio(16f / 9f),
+        modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
         color = SmcPlayerBackground,
         border = BorderStroke(1.dp, SmcCardBorder),
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            if (isServiceRunning && isWebViewLoaded) {
-                var hostContainer by remember { mutableStateOf<FrameLayout?>(null) }
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f),
+            ) {
+                if (isServiceRunning && isWebViewLoaded && isHostingWebView) {
+                    var hostContainer by remember { mutableStateOf<FrameLayout?>(null) }
 
-                AndroidView(
-                    factory = { ctx ->
-                        FrameLayout(ctx).apply {
-                            setBackgroundColor(android.graphics.Color.parseColor("#0A1016"))
-                            hostContainer = this
-                            MediaControlService.activeInstance?.getPlayerWebView()?.attachTo(this)
-                        }
-                    },
-                    update = { container ->
-                        hostContainer = container
-                        val serviceWebView = MediaControlService.activeInstance?.getPlayerWebView()
-                        if (serviceWebView != null && serviceWebView.parent !== container) {
-                            serviceWebView.attachTo(container)
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .testTag("youtube_webview_container"),
-                )
+                    AndroidView(
+                        factory = { ctx ->
+                            FrameLayout(ctx).apply {
+                                setBackgroundColor(android.graphics.Color.parseColor("#0A1016"))
+                                hostContainer = this
+                                MediaControlService.activeInstance?.getPlayerWebView()?.let { wv ->
+                                    wv.setCompactMode(true)
+                                    wv.attachTo(this)
+                                }
+                            }
+                        },
+                        update = { container ->
+                            hostContainer = container
+                            val serviceWebView = MediaControlService.activeInstance?.getPlayerWebView()
+                            if (serviceWebView != null && serviceWebView.parent !== container) {
+                                serviceWebView.setCompactMode(true)
+                                serviceWebView.attachTo(container)
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("youtube_webview_container"),
+                    )
 
-                // Detach without destroying so background audio keeps playing smoothly
-                DisposableEffect(isServiceRunning, isWebViewLoaded) {
-                    onDispose {
-                        val container = hostContainer
-                        val serviceWebView = MediaControlService.activeInstance?.getPlayerWebView()
-                        if (container != null && serviceWebView != null && serviceWebView.parent === container) {
-                            serviceWebView.detachFromParent()
+                    // Detach without destroying so background audio keeps playing smoothly
+                    DisposableEffect(isServiceRunning, isWebViewLoaded, isHostingWebView) {
+                        onDispose {
+                            val container = hostContainer
+                            val serviceWebView = MediaControlService.activeInstance?.getPlayerWebView()
+                            if (container != null && serviceWebView != null && serviceWebView.parent === container) {
+                                serviceWebView.detachFromParent()
+                            }
                         }
                     }
-                }
 
-                AnimatedVisibility(
-                    visible = isPageLoading,
-                    enter = fadeIn(),
-                    exit = fadeOut(),
-                    modifier = Modifier.align(Alignment.TopCenter),
-                ) {
-                    LinearProgressIndicator(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(3.dp),
-                        color = SmcAccentTeal,
-                        trackColor = Color.Transparent,
-                    )
-                }
-            } else if (isServiceRunning) {
-                // Lightweight zero-lag ready state until the user searches or taps to open YouTube
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(Color(0xFF14222E), SmcPlayerBackground),
-                            ),
-                        )
-                        .padding(16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayCircleOutline,
-                        contentDescription = null,
-                        tint = SmcAccentTeal,
-                        modifier = Modifier.size(34.dp),
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = stringResource(R.string.player_ready_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = SmcTextPrimary,
-                        textAlign = TextAlign.Center,
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = stringResource(R.string.player_ready_subtitle),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = SmcTextSecondary,
-                        textAlign = TextAlign.Center,
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = isPageLoading,
+                        enter = fadeIn(),
+                        exit = fadeOut(),
+                        modifier = Modifier.align(Alignment.TopCenter),
                     ) {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(3.dp),
+                            color = SmcAccentTeal,
+                            trackColor = Color.Transparent,
+                        )
+                    }
+                } else if (isServiceRunning && !isWebViewLoaded) {
+                    // Lightweight zero-lag ready state until the user searches or taps to open YouTube
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(Color(0xFF14222E), SmcPlayerBackground),
+                                ),
+                            )
+                            .padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayCircleOutline,
+                            contentDescription = null,
+                            tint = SmcAccentTeal,
+                            modifier = Modifier.size(34.dp),
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = stringResource(R.string.player_ready_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = SmcTextPrimary,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = stringResource(R.string.player_ready_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SmcTextSecondary,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Button(
+                                onClick = { onQuickLoad("") },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = SmcAccentTeal,
+                                    contentColor = SmcAccentTealDark,
+                                ),
+                                shape = RoundedCornerShape(50),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                                modifier = Modifier.testTag("player_open_youtube_button"),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.action_open_youtube),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { onQuickLoad("muzică relaxantă") },
+                                border = BorderStroke(1.dp, SmcCardBorder),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = SmcTextPrimary),
+                                shape = RoundedCornerShape(50),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                modifier = Modifier.testTag("player_quick_music_button"),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.action_quick_relax_music),
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            }
+                        }
+                    }
+                } else if (!isServiceRunning) {
+                    // Clean state when user explicitly stopped the background service
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(Color(0xFF13202B), SmcPlayerBackground),
+                                ),
+                            )
+                            .padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayCircleOutline,
+                            contentDescription = null,
+                            tint = SmcAccentTeal.copy(alpha = 0.85f),
+                            modifier = Modifier.size(38.dp),
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = stringResource(R.string.player_service_stopped_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = SmcTextPrimary,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = stringResource(R.string.player_service_stopped_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SmcTextSecondary,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
                         Button(
-                            onClick = { onQuickLoad("") },
+                            onClick = onStartService,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = SmcAccentTeal,
                                 contentColor = SmcAccentTealDark,
                             ),
                             shape = RoundedCornerShape(50),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                            modifier = Modifier.testTag("player_open_youtube_button"),
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+                            modifier = Modifier.testTag("player_start_service_button"),
                         ) {
                             Text(
-                                text = stringResource(R.string.action_open_youtube),
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = { onQuickLoad("muzică relaxantă") },
-                            border = BorderStroke(1.dp, SmcCardBorder),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = SmcTextPrimary),
-                            shape = RoundedCornerShape(50),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                            modifier = Modifier.testTag("player_quick_music_button"),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.action_quick_relax_music),
-                                style = MaterialTheme.typography.labelMedium,
+                                text = stringResource(R.string.action_start_service),
+                                style = MaterialTheme.typography.labelLarge,
                             )
                         }
                     }
                 }
-            } else {
-                // Clean state when user explicitly stopped the background service
-                Column(
+            }
+
+            // Sleek Now Playing & Expand/Fullscreen Bar attached cleanly to the player card
+            HorizontalDivider(color = SmcCardBorder, thickness = 1.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(SmcCardSurface)
+                    .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = if (isPlaying) Icons.Rounded.GraphicEq else Icons.Rounded.MusicNote,
+                    contentDescription = null,
+                    tint = if (isPlaying) SmcAccentTeal else SmcTextSecondary,
+                    modifier = Modifier.size(18.dp),
+                )
+
+                Text(
+                    text = currentTitle.ifBlank { stringResource(R.string.now_playing_idle) },
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontWeight = if (currentTitle.isNotBlank()) FontWeight.SemiBold else FontWeight.Normal,
+                    ),
+                    color = if (currentTitle.isNotBlank()) SmcTextPrimary else SmcTextSecondary,
+                    maxLines = 1,
                     modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(Color(0xFF13202B), SmcPlayerBackground),
-                            ),
-                        )
-                        .padding(20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
+                        .weight(1f)
+                        .basicMarquee(),
+                )
+
+                // Expand button ("Mărește") for comfortable YouTube searching & browsing
+                Surface(
+                    onClick = onExpandClick,
+                    shape = RoundedCornerShape(50),
+                    color = SmcControlSurface,
+                    border = BorderStroke(1.dp, SmcAccentTeal.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .heightIn(min = 36.dp)
+                        .testTag("player_expand_button"),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayCircleOutline,
-                        contentDescription = null,
-                        tint = SmcAccentTeal.copy(alpha = 0.85f),
-                        modifier = Modifier.size(38.dp),
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(
-                        text = stringResource(R.string.player_service_stopped_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = SmcTextPrimary,
-                        textAlign = TextAlign.Center,
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = stringResource(R.string.player_service_stopped_subtitle),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = SmcTextSecondary,
-                        textAlign = TextAlign.Center,
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Button(
-                        onClick = onStartService,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = SmcAccentTeal,
-                            contentColor = SmcAccentTealDark,
-                        ),
-                        shape = RoundedCornerShape(50),
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
-                        modifier = Modifier.testTag("player_start_service_button"),
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
+                        Icon(
+                            imageVector = Icons.Rounded.OpenInFull,
+                            contentDescription = stringResource(R.string.action_expand_player),
+                            tint = SmcAccentTeal,
+                            modifier = Modifier.size(15.dp),
+                        )
                         Text(
-                            text = stringResource(R.string.action_start_service),
-                            style = MaterialTheme.typography.labelLarge,
+                            text = stringResource(R.string.action_expand_player),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SmcAccentTeal,
+                            maxLines = 1,
+                        )
+                    }
+                }
+
+                // Fullscreen video button ("Tot ecranul")
+                Surface(
+                    onClick = onFullscreenClick,
+                    shape = CircleShape,
+                    color = SmcControlSurface,
+                    border = BorderStroke(1.dp, SmcCardBorder),
+                    modifier = Modifier
+                        .size(38.dp)
+                        .testTag("player_fullscreen_button"),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Fullscreen,
+                            contentDescription = stringResource(R.string.action_fullscreen_video),
+                            tint = SmcTextPrimary,
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                 }

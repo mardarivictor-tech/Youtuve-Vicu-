@@ -28,6 +28,13 @@
     <string name="player_ready_subtitle">Caută mai sus, lipește un link YouTube sau deschide direct.</string>
     <string name="action_open_youtube">Deschide YouTube</string>
     <string name="action_quick_relax_music">Muzică relaxantă</string>
+    <string name="now_playing_idle">Niciun clip activ</string>
+    <string name="action_expand_player">Mărește</string>
+    <string name="action_collapse_player">Micșorează</string>
+    <string name="action_fullscreen_video">Tot ecranul</string>
+    <string name="action_exit_fullscreen">Ieși din ecran complet</string>
+    <string name="cd_webview_back">Înapoi în YouTube</string>
+    <string name="cd_rotate_screen">Rotește ecranul</string>
 
     <!-- Volume Card -->
     <string name="section_volume_control">CONTROL VOLUM</string>

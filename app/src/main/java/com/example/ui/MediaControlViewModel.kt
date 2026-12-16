@@ -13,6 +13,7 @@ import com.example.data.SettingsRepository
 import com.example.service.MediaControlService
 import com.example.service.MediaControlStateHolder
 import com.example.service.MediaControlUiState
+import com.example.service.PlayerDisplayMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -34,6 +35,11 @@ class MediaControlViewModel(application: Application) : AndroidViewModel(applica
 
     private val _isSettingsOpen = MutableStateFlow(false)
     val isSettingsOpen: StateFlow<Boolean> = _isSettingsOpen.asStateFlow()
+
+    private val _displayMode = MutableStateFlow(PlayerDisplayMode.COMPACT)
+    val displayMode: StateFlow<PlayerDisplayMode> = _displayMode.asStateFlow()
+
+    private var modeBeforeFullscreen: PlayerDisplayMode = PlayerDisplayMode.COMPACT
 
     val uiState: StateFlow<MediaControlUiState> = combine(
         MediaControlStateHolder.state,
@@ -100,6 +106,53 @@ class MediaControlViewModel(application: Application) : AndroidViewModel(applica
             }
             ContextCompat.startForegroundService(appContext, intent)
         }
+    }
+
+    fun expandPlayer() {
+        val service = MediaControlService.activeInstance
+        if (service == null) {
+            loadQuery("")
+        } else if (!uiState.value.isWebViewLoaded) {
+            service.loadSearchOrUrl("")
+        }
+        MediaControlService.activeInstance?.setPlayerCompactMode(false)
+        _displayMode.value = PlayerDisplayMode.EXPANDED
+    }
+
+    fun collapsePlayer() {
+        MediaControlService.activeInstance?.exitNativeFullscreen()
+        MediaControlService.activeInstance?.setPlayerCompactMode(true)
+        _displayMode.value = PlayerDisplayMode.COMPACT
+    }
+
+    fun enterFullscreen() {
+        if (_displayMode.value != PlayerDisplayMode.FULLSCREEN) {
+            modeBeforeFullscreen = _displayMode.value
+        }
+        val service = MediaControlService.activeInstance
+        if (service == null) {
+            loadQuery("")
+        } else if (!uiState.value.isWebViewLoaded) {
+            service.loadSearchOrUrl("")
+        }
+        MediaControlService.activeInstance?.setPlayerCompactMode(true)
+        _displayMode.value = PlayerDisplayMode.FULLSCREEN
+        MediaControlService.activeInstance?.requestVideoFullscreen()
+    }
+
+    fun exitFullscreen() {
+        MediaControlService.activeInstance?.exitNativeFullscreen()
+        val target = if (modeBeforeFullscreen == PlayerDisplayMode.EXPANDED) {
+            PlayerDisplayMode.EXPANDED
+        } else {
+            PlayerDisplayMode.COMPACT
+        }
+        MediaControlService.activeInstance?.setPlayerCompactMode(target == PlayerDisplayMode.COMPACT)
+        _displayMode.value = target
+    }
+
+    fun navigateWebViewBack(): Boolean {
+        return MediaControlService.activeInstance?.navigateWebViewBack() ?: false
     }
 
     fun togglePlayPause() {

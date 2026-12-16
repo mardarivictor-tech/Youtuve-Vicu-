@@ -24,9 +24,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.service.PlayerDisplayMode
 import com.example.ui.components.AutomationSystemCard
 import com.example.ui.components.CircularMediaControlsRow
 import com.example.ui.components.EmbeddedYouTubePlayerCard
+import com.example.ui.components.ExpandedYouTubeOverlay
+import com.example.ui.components.FullscreenVideoOverlay
 import com.example.ui.components.ServiceControlPillButton
 import com.example.ui.components.SettingsBottomSheet
 import com.example.ui.components.TopHeaderBar
@@ -44,172 +47,214 @@ fun SmartMediaScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val isSettingsOpen by viewModel.isSettingsOpen.collectAsStateWithLifecycle()
+    val displayMode by viewModel.displayMode.collectAsStateWithLifecycle()
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(SmcBackgroundGradientTop, SmcBackground, SmcBackground),
-                ),
-            )
-            .windowInsetsPadding(WindowInsets.safeDrawing),
-        contentAlignment = Alignment.TopCenter,
-    ) {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val isWideScreen = maxWidth >= 720.dp
+    val isFullscreenActive =
+        displayMode == PlayerDisplayMode.FULLSCREEN || state.isNativeFullscreen
+    val isExpandedActive =
+        !isFullscreenActive && displayMode == PlayerDisplayMode.EXPANDED
+    val isCompactHostingWebView = !isFullscreenActive && !isExpandedActive
 
-            if (isWideScreen) {
-                // Expanded / Tablet 2-pane adaptive layout
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .widthIn(max = 1120.dp)
-                        .align(Alignment.TopCenter)
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 24.dp, vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    TopHeaderBar(
-                        isServiceRunning = state.isServiceRunning,
-                        onSettingsClick = viewModel::openSettings,
-                    )
+    Box(modifier = modifier.fillMaxSize()) {
+        // Main Smart Media Control Dashboard (layout & controls preserved unchanged)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(SmcBackgroundGradientTop, SmcBackground, SmcBackground),
+                    ),
+                )
+                .windowInsetsPadding(WindowInsets.safeDrawing),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val isWideScreen = maxWidth >= 720.dp
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(20.dp),
-                        verticalAlignment = Alignment.Top,
+                if (isWideScreen) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .widthIn(max = 1120.dp)
+                            .align(Alignment.TopCenter)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 24.dp, vertical = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
-                        Column(
-                            modifier = Modifier.weight(1.1f),
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
-                        ) {
-                            YouTubeSearchBar(
-                                query = searchQuery,
-                                onQueryChange = viewModel::onSearchQueryChange,
-                                onClear = viewModel::clearSearchQuery,
-                                onSubmit = viewModel::submitSearch,
-                            )
-                            EmbeddedYouTubePlayerCard(
-                                isServiceRunning = state.isServiceRunning,
-                                isWebViewLoaded = state.isWebViewLoaded,
-                                isPageLoading = state.isPageLoading,
-                                onStartService = viewModel::startService,
-                                onQuickLoad = viewModel::loadQuery,
-                            )
-                            CircularMediaControlsRow(
-                                isPlaying = state.isPlaying,
-                                isLoopEnabled = state.autoLoopVideo,
-                                onToggleLoop = viewModel::toggleLoop,
-                                onRewind10s = viewModel::rewind10s,
-                                onTogglePlayPause = viewModel::togglePlayPause,
-                                onForward10s = viewModel::forward10s,
-                                onStop = viewModel::stopPlayback,
-                            )
-                        }
+                        TopHeaderBar(
+                            isServiceRunning = state.isServiceRunning,
+                            onSettingsClick = viewModel::openSettings,
+                        )
 
-                        Column(
-                            modifier = Modifier.weight(0.9f),
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(20.dp),
+                            verticalAlignment = Alignment.Top,
                         ) {
-                            VolumeControlCard(
-                                volumePercent = state.currentVolumePercent,
-                                isGeminiDuckingActive = state.isGeminiDuckingActive,
-                                onVolumeChange = viewModel::setVolumePercent,
-                                onVolumeDown = viewModel::stepVolumeDown,
-                                onVolumeUp = viewModel::stepVolumeUp,
-                            )
-                            AutomationSystemCard(
-                                geminiDuckVolumePercent = state.geminiDuckVolumePercent,
-                                autoPauseOnCall = state.autoPauseOnCall,
-                                geminiVolumeDucking = state.geminiVolumeDucking,
-                                autoLoopVideo = state.autoLoopVideo,
-                                isCallPausedActive = state.isCallPausedActive,
-                                onGeminiVolumeChange = viewModel::setGeminiDuckVolumePercent,
-                                onAutoPauseOnCallChange = viewModel::setAutoPauseOnCall,
-                                onGeminiVolumeDuckingChange = viewModel::setGeminiVolumeDucking,
-                                onAutoLoopVideoChange = viewModel::setAutoLoopVideo,
-                            )
-                            ServiceControlPillButton(
-                                isServiceRunning = state.isServiceRunning,
-                                onStopService = viewModel::stopService,
-                                onStartService = viewModel::startService,
-                            )
+                            Column(
+                                modifier = Modifier.weight(1.1f),
+                                verticalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                YouTubeSearchBar(
+                                    query = searchQuery,
+                                    onQueryChange = viewModel::onSearchQueryChange,
+                                    onClear = viewModel::clearSearchQuery,
+                                    onSubmit = viewModel::submitSearch,
+                                )
+                                EmbeddedYouTubePlayerCard(
+                                    isServiceRunning = state.isServiceRunning,
+                                    isWebViewLoaded = state.isWebViewLoaded,
+                                    isHostingWebView = isCompactHostingWebView,
+                                    isPageLoading = state.isPageLoading,
+                                    isPlaying = state.isPlaying,
+                                    currentTitle = state.currentTitle,
+                                    onStartService = viewModel::startService,
+                                    onQuickLoad = viewModel::loadQuery,
+                                    onExpandClick = viewModel::expandPlayer,
+                                    onFullscreenClick = viewModel::enterFullscreen,
+                                )
+                                CircularMediaControlsRow(
+                                    isPlaying = state.isPlaying,
+                                    isLoopEnabled = state.autoLoopVideo,
+                                    onToggleLoop = viewModel::toggleLoop,
+                                    onRewind10s = viewModel::rewind10s,
+                                    onTogglePlayPause = viewModel::togglePlayPause,
+                                    onForward10s = viewModel::forward10s,
+                                    onStop = viewModel::stopPlayback,
+                                )
+                            }
+
+                            Column(
+                                modifier = Modifier.weight(0.9f),
+                                verticalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                VolumeControlCard(
+                                    volumePercent = state.currentVolumePercent,
+                                    isGeminiDuckingActive = state.isGeminiDuckingActive,
+                                    onVolumeChange = viewModel::setVolumePercent,
+                                    onVolumeDown = viewModel::stepVolumeDown,
+                                    onVolumeUp = viewModel::stepVolumeUp,
+                                )
+                                AutomationSystemCard(
+                                    geminiDuckVolumePercent = state.geminiDuckVolumePercent,
+                                    autoPauseOnCall = state.autoPauseOnCall,
+                                    geminiVolumeDucking = state.geminiVolumeDucking,
+                                    autoLoopVideo = state.autoLoopVideo,
+                                    isCallPausedActive = state.isCallPausedActive,
+                                    onGeminiVolumeChange = viewModel::setGeminiDuckVolumePercent,
+                                    onAutoPauseOnCallChange = viewModel::setAutoPauseOnCall,
+                                    onGeminiVolumeDuckingChange = viewModel::setGeminiVolumeDucking,
+                                    onAutoLoopVideoChange = viewModel::setAutoLoopVideo,
+                                )
+                                ServiceControlPillButton(
+                                    isServiceRunning = state.isServiceRunning,
+                                    onStopService = viewModel::stopService,
+                                    onStartService = viewModel::startService,
+                                )
+                            }
                         }
                     }
-                }
-            } else {
-                // Compact / Mobile vertical layout matching the exact reference hierarchy
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .widthIn(max = 560.dp)
-                        .align(Alignment.TopCenter)
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    TopHeaderBar(
-                        isServiceRunning = state.isServiceRunning,
-                        onSettingsClick = viewModel::openSettings,
-                    )
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .widthIn(max = 560.dp)
+                            .align(Alignment.TopCenter)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        TopHeaderBar(
+                            isServiceRunning = state.isServiceRunning,
+                            onSettingsClick = viewModel::openSettings,
+                        )
 
-                    YouTubeSearchBar(
-                        query = searchQuery,
-                        onQueryChange = viewModel::onSearchQueryChange,
-                        onClear = viewModel::clearSearchQuery,
-                        onSubmit = viewModel::submitSearch,
-                    )
+                        YouTubeSearchBar(
+                            query = searchQuery,
+                            onQueryChange = viewModel::onSearchQueryChange,
+                            onClear = viewModel::clearSearchQuery,
+                            onSubmit = viewModel::submitSearch,
+                        )
 
-                    EmbeddedYouTubePlayerCard(
-                        isServiceRunning = state.isServiceRunning,
-                        isWebViewLoaded = state.isWebViewLoaded,
-                        isPageLoading = state.isPageLoading,
-                        onStartService = viewModel::startService,
-                        onQuickLoad = viewModel::loadQuery,
-                    )
+                        EmbeddedYouTubePlayerCard(
+                            isServiceRunning = state.isServiceRunning,
+                            isWebViewLoaded = state.isWebViewLoaded,
+                            isHostingWebView = isCompactHostingWebView,
+                            isPageLoading = state.isPageLoading,
+                            isPlaying = state.isPlaying,
+                            currentTitle = state.currentTitle,
+                            onStartService = viewModel::startService,
+                            onQuickLoad = viewModel::loadQuery,
+                            onExpandClick = viewModel::expandPlayer,
+                            onFullscreenClick = viewModel::enterFullscreen,
+                        )
 
-                    CircularMediaControlsRow(
-                        isPlaying = state.isPlaying,
-                        isLoopEnabled = state.autoLoopVideo,
-                        onToggleLoop = viewModel::toggleLoop,
-                        onRewind10s = viewModel::rewind10s,
-                        onTogglePlayPause = viewModel::togglePlayPause,
-                        onForward10s = viewModel::forward10s,
-                        onStop = viewModel::stopPlayback,
-                    )
+                        CircularMediaControlsRow(
+                            isPlaying = state.isPlaying,
+                            isLoopEnabled = state.autoLoopVideo,
+                            onToggleLoop = viewModel::toggleLoop,
+                            onRewind10s = viewModel::rewind10s,
+                            onTogglePlayPause = viewModel::togglePlayPause,
+                            onForward10s = viewModel::forward10s,
+                            onStop = viewModel::stopPlayback,
+                        )
 
-                    VolumeControlCard(
-                        volumePercent = state.currentVolumePercent,
-                        isGeminiDuckingActive = state.isGeminiDuckingActive,
-                        onVolumeChange = viewModel::setVolumePercent,
-                        onVolumeDown = viewModel::stepVolumeDown,
-                        onVolumeUp = viewModel::stepVolumeUp,
-                    )
+                        VolumeControlCard(
+                            volumePercent = state.currentVolumePercent,
+                            isGeminiDuckingActive = state.isGeminiDuckingActive,
+                            onVolumeChange = viewModel::setVolumePercent,
+                            onVolumeDown = viewModel::stepVolumeDown,
+                            onVolumeUp = viewModel::stepVolumeUp,
+                        )
 
-                    AutomationSystemCard(
-                        geminiDuckVolumePercent = state.geminiDuckVolumePercent,
-                        autoPauseOnCall = state.autoPauseOnCall,
-                        geminiVolumeDucking = state.geminiVolumeDucking,
-                        autoLoopVideo = state.autoLoopVideo,
-                        isCallPausedActive = state.isCallPausedActive,
-                        onGeminiVolumeChange = viewModel::setGeminiDuckVolumePercent,
-                        onAutoPauseOnCallChange = viewModel::setAutoPauseOnCall,
-                        onGeminiVolumeDuckingChange = viewModel::setGeminiVolumeDucking,
-                        onAutoLoopVideoChange = viewModel::setAutoLoopVideo,
-                    )
+                        AutomationSystemCard(
+                            geminiDuckVolumePercent = state.geminiDuckVolumePercent,
+                            autoPauseOnCall = state.autoPauseOnCall,
+                            geminiVolumeDucking = state.geminiVolumeDucking,
+                            autoLoopVideo = state.autoLoopVideo,
+                            isCallPausedActive = state.isCallPausedActive,
+                            onGeminiVolumeChange = viewModel::setGeminiDuckVolumePercent,
+                            onAutoPauseOnCallChange = viewModel::setAutoPauseOnCall,
+                            onGeminiVolumeDuckingChange = viewModel::setGeminiVolumeDucking,
+                            onAutoLoopVideoChange = viewModel::setAutoLoopVideo,
+                        )
 
-                    Spacer(modifier = Modifier.height(2.dp))
+                        Spacer(modifier = Modifier.height(2.dp))
 
-                    ServiceControlPillButton(
-                        isServiceRunning = state.isServiceRunning,
-                        onStopService = viewModel::stopService,
-                        onStartService = viewModel::startService,
-                    )
+                        ServiceControlPillButton(
+                            isServiceRunning = state.isServiceRunning,
+                            onStopService = viewModel::stopService,
+                            onStartService = viewModel::startService,
+                        )
 
-                    Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
                 }
             }
+        }
+
+        // Expanded YouTube Search & Browse Overlay
+        if (isExpandedActive) {
+            ExpandedYouTubeOverlay(
+                state = state,
+                searchQuery = searchQuery,
+                onSearchQueryChange = viewModel::onSearchQueryChange,
+                onClearSearch = viewModel::clearSearchQuery,
+                onSubmitSearch = viewModel::submitSearch,
+                onWebViewBack = viewModel::navigateWebViewBack,
+                onTogglePlayPause = viewModel::togglePlayPause,
+                onToggleLoop = viewModel::toggleLoop,
+                onEnterFullscreen = viewModel::enterFullscreen,
+                onCollapse = viewModel::collapsePlayer,
+            )
+        }
+
+        // Immersive Fullscreen Video Overlay
+        if (isFullscreenActive) {
+            FullscreenVideoOverlay(
+                isNativeFullscreen = state.isNativeFullscreen,
+                onExitFullscreen = viewModel::exitFullscreen,
+            )
         }
     }
 

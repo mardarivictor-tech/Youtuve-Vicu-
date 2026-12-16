@@ -6,12 +6,19 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
+enum class PlayerDisplayMode {
+    COMPACT,
+    EXPANDED,
+    FULLSCREEN,
+}
+
 data class MediaControlUiState(
     val isServiceRunning: Boolean = false,
     val isWebViewLoaded: Boolean = false,
     val isPlaying: Boolean = false,
     val hasActiveVideo: Boolean = false,
     val isPageLoading: Boolean = false,
+    val isNativeFullscreen: Boolean = false,
     val currentTitle: String = "",
     val currentUrl: String = SmartMediaSettings.DEFAULT_YOUTUBE_URL,
     val currentVolumePercent: Int = 50,

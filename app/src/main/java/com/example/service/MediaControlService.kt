@@ -170,6 +170,7 @@ class MediaControlService : Service(), BackgroundYouTubeWebView.PlaybackListener
                 isPlaying = false,
                 hasActiveVideo = false,
                 isPageLoading = false,
+                isNativeFullscreen = false,
                 isGeminiDuckingActive = false,
                 isCallPausedActive = false,
             )
@@ -180,6 +181,22 @@ class MediaControlService : Service(), BackgroundYouTubeWebView.PlaybackListener
     // --- Public controls used by UI / ViewModel ---
 
     fun getPlayerWebView(): BackgroundYouTubeWebView? = webView
+
+    fun setPlayerCompactMode(compact: Boolean) {
+        webView?.setCompactMode(compact)
+    }
+
+    fun navigateWebViewBack(): Boolean {
+        return webView?.navigateBackIfPossible() ?: false
+    }
+
+    fun requestVideoFullscreen() {
+        webView?.requestVideoFullscreen()
+    }
+
+    fun exitNativeFullscreen() {
+        webView?.exitNativeFullscreen()
+    }
 
     private fun ensureWebView(): BackgroundYouTubeWebView {
         webView?.let { return it }
@@ -371,6 +388,10 @@ class MediaControlService : Service(), BackgroundYouTubeWebView.PlaybackListener
                 currentUrl = resolvedUrl,
             )
         }
+    }
+
+    override fun onNativeFullscreenChanged(isFullscreen: Boolean) {
+        MediaControlStateHolder.update { it.copy(isNativeFullscreen = isFullscreen) }
     }
 
     // --- Foreground Notification & WakeLock ---

@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -17,11 +18,8 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 
 /**
- * Custom WebView engineered for uninterrupted background YouTube audio playback.
- *
- * Overrides [onWindowVisibilityChanged] and [onVisibilityChanged] to always report
- * [View.VISIBLE] while active, preventing Chromium from suspending media elements
- * when MainActivity is minimized or the device screen locks.
+ * Custom WebView engineered for uninterrupted background YouTube audio playback,
+ * smooth embedded scrolling, clean compact framing, and native HTML5 fullscreen support.
  */
 @SuppressLint("SetJavaScriptEnabled")
 class BackgroundYouTubeWebView(
@@ -38,9 +36,12 @@ class BackgroundYouTubeWebView(
         )
 
         fun onLoadingChanged(isLoading: Boolean, url: String)
+
+        fun onNativeFullscreenChanged(isFullscreen: Boolean)
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
+
     @Volatile
     var keepPlayingInBackground: Boolean = true
 
@@ -48,7 +49,13 @@ class BackgroundYouTubeWebView(
     private var loopEnabled: Boolean = false
 
     @Volatile
+    private var compactMode: Boolean = true
+
+    @Volatile
     private var isDestroyedInternal: Boolean = false
+
+    private var customFullscreenView: View? = null
+    private var customViewCallback: WebChromeClient.CustomViewCallback? = null
 
     init {
         setBackgroundColor(Color.parseColor("#0B1117"))
@@ -84,6 +91,29 @@ class BackgroundYouTubeWebView(
                     eraseColor(Color.parseColor("#0B1117"))
                 }
             }
+
+            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                if (view == null) {
+                    callback?.onCustomViewHidden()
+                    return
+                }
+                if (customFullscreenView != null) {
+                    callback?.onCustomViewHidden()
+                    return
+                }
+                customFullscreenView = view
+                customViewCallback = callback
+                listener.onNativeFullscreenChanged(true)
+            }
+
+            override fun onHideCustomView() {
+                detachNativeFullscreenView()
+                val cb = customViewCallback
+                customViewCallback = null
+                customFullscreenView = null
+                cb?.onCustomViewHidden()
+                listener.onNativeFullscreenChanged(false)
+            }
         }
 
         webViewClient = object : WebViewClient() {
@@ -92,11 +122,9 @@ class BackgroundYouTubeWebView(
                 request: WebResourceRequest?,
             ): Boolean {
                 val targetUrl = request?.url?.toString() ?: return false
-                // Keep YouTube and Google auth/consent inside this WebView.
                 if (YouTubeUrlParser.isAllowedInWebView(targetUrl)) {
                     return false
                 }
-                // Block deep-links (intent://, vnd.youtube://) so playback stays embedded.
                 return true
             }
 
@@ -110,13 +138,24 @@ class BackgroundYouTubeWebView(
                 listener.onLoadingChanged(false, url.orEmpty())
                 injectControllerScript()
                 syncLoopStateToJs()
+                syncLayoutModeToJs()
             }
 
             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
                 super.doUpdateVisitedHistory(view, url, isReload)
                 syncLoopStateToJs()
+                syncLayoutModeToJs()
             }
         }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent?): Boolean {
+        // Prevent parent Compose verticalScroll from hijacking scrolling inside YouTube results
+        if (event?.action == MotionEvent.ACTION_DOWN || event?.action == MotionEvent.ACTION_MOVE) {
+            parent?.requestDisallowInterceptTouchEvent(true)
+        }
+        return super.onTouchEvent(event)
     }
 
     override fun onWindowVisibilityChanged(visibility: Int) {
@@ -152,6 +191,52 @@ class BackgroundYouTubeWebView(
         currentParent.removeView(this)
     }
 
+    fun attachNativeFullscreenTo(container: ViewGroup): Boolean {
+        val fsView = customFullscreenView ?: return false
+        val currentParent = fsView.parent as? ViewGroup
+        if (currentParent === container) return true
+        currentParent?.removeView(fsView)
+        fsView.layoutParams = ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+        )
+        container.addView(fsView)
+        return true
+    }
+
+    fun detachNativeFullscreenView() {
+        val fsView = customFullscreenView ?: return
+        (fsView.parent as? ViewGroup)?.removeView(fsView)
+    }
+
+    fun exitNativeFullscreen() {
+        runOnMain {
+            if (customFullscreenView != null) {
+                detachNativeFullscreenView()
+                val cb = customViewCallback
+                customViewCallback = null
+                customFullscreenView = null
+                cb?.onCustomViewHidden()
+                listener.onNativeFullscreenChanged(false)
+            }
+            evalJs("if (document.fullscreenElement && document.exitFullscreen) { document.exitFullscreen().catch(function(){}); }")
+        }
+    }
+
+    fun setCompactMode(compact: Boolean) {
+        compactMode = compact
+        syncLayoutModeToJs()
+    }
+
+    fun navigateBackIfPossible(): Boolean {
+        if (isDestroyedInternal) return false
+        if (canGoBack()) {
+            goBack()
+            return true
+        }
+        return false
+    }
+
     fun loadYouTubeInput(input: String) {
         val resolved = YouTubeUrlParser.resolveInput(input)
         runOnMain {
@@ -172,6 +257,9 @@ class BackgroundYouTubeWebView(
 
     fun stopVideo() = evalJs("window.__smc && window.__smc.stop();")
 
+    fun requestVideoFullscreen() =
+        evalJs("window.__smc && window.__smc.enterVideoFullscreen();")
+
     fun setLoopEnabled(enabled: Boolean) {
         loopEnabled = enabled
         syncLoopStateToJs()
@@ -181,6 +269,7 @@ class BackgroundYouTubeWebView(
         isDestroyedInternal = true
         keepPlayingInBackground = false
         runOnMain {
+            exitNativeFullscreen()
             detachFromParent()
             stopLoading()
             loadUrl("about:blank")
@@ -194,8 +283,12 @@ class BackgroundYouTubeWebView(
         evalJs("window.__smc && window.__smc.setLoop($loopEnabled);")
     }
 
+    private fun syncLayoutModeToJs() {
+        evalJs("window.__smc && window.__smc.setCompactMode($compactMode);")
+    }
+
     private fun injectControllerScript() {
-        evalJs(buildControllerScript(loopEnabled))
+        evalJs(buildControllerScript(loopEnabled, compactMode))
     }
 
     private fun evalJs(script: String) {
@@ -237,7 +330,7 @@ class BackgroundYouTubeWebView(
             "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/131.0.6778.135 Mobile Safari/537.36"
 
-        private fun buildControllerScript(initialLoop: Boolean): String = """
+        private fun buildControllerScript(initialLoop: Boolean, initialCompact: Boolean): String = """
             (function() {
               try {
                 Object.defineProperty(document, 'hidden', { configurable: true, get: function() { return false; } });
@@ -258,13 +351,34 @@ class BackgroundYouTubeWebView(
                 });
               }
 
+              function applyCleanCss(isCompact) {
+                var styleId = 'smc-clean-youtube-style';
+                var styleEl = document.getElementById(styleId);
+                if (!styleEl) {
+                  styleEl = document.createElement('style');
+                  styleEl.id = styleId;
+                  (document.head || document.documentElement).appendChild(styleEl);
+                }
+                var isWatch = (window.location.pathname || '').indexOf('/watch') === 0;
+                var css = 'ytm-pivot-bar-renderer { display: none !important; } ' +
+                          'body { padding-bottom: 0 !important; } ';
+                if (isCompact && isWatch) {
+                  css += 'ytm-mobile-topbar-renderer, .mobile-topbar-header { display: none !important; } ' +
+                         '#player-container-id, .player-container { top: 0 !important; margin-top: 0 !important; } ' +
+                         'ytm-watch { padding-top: 0 !important; } ';
+                }
+                styleEl.textContent = css;
+              }
+
               if (window.__smc) {
                 window.__smc.setLoop($initialLoop);
+                window.__smc.setCompactMode($initialCompact);
                 window.__smc.report(true);
                 return;
               }
 
               var loopState = $initialLoop;
+              var compactState = $initialCompact;
               var boundVideo = null;
               var lastSignature = '';
 
@@ -273,7 +387,12 @@ class BackgroundYouTubeWebView(
               }
 
               function getCleanTitle() {
-                return (document.title || '').replace(/\s*-\s*YouTube\s*$/i, '').trim();
+                var titleEl = document.querySelector('h2.slim-video-information-title, .slim-video-metadata-header h2, ytm-slim-video-metadata-section-renderer h2, h1.title');
+                var domTitle = titleEl ? (titleEl.innerText || titleEl.textContent || '').trim() : '';
+                if (domTitle) return domTitle;
+                var docTitle = (document.title || '').replace(/\s*-\s*YouTube\s*$/i, '').trim();
+                if (!docTitle || docTitle.toLowerCase() === 'youtube') return '';
+                return docTitle;
               }
 
               function report(force) {
@@ -315,6 +434,7 @@ class BackgroundYouTubeWebView(
               }
 
               function bindVideoIfNeeded() {
+                applyCleanCss(compactState);
                 var v = getVideo();
                 if (v && v !== boundVideo) {
                   boundVideo = v;
@@ -328,6 +448,8 @@ class BackgroundYouTubeWebView(
                 } else if (v) {
                   if (v.loop !== loopState) v.loop = loopState;
                   report(false);
+                } else {
+                  report(false);
                 }
               }
 
@@ -336,6 +458,25 @@ class BackgroundYouTubeWebView(
                   loopState = !!enabled;
                   var v = getVideo();
                   if (v) v.loop = loopState;
+                },
+                setCompactMode: function(isCompact) {
+                  compactState = !!isCompact;
+                  applyCleanCss(compactState);
+                  if (compactState && (window.location.pathname || '').indexOf('/watch') === 0) {
+                    window.scrollTo(0, 0);
+                  }
+                },
+                enterVideoFullscreen: function() {
+                  var fsBtn = document.querySelector('button.fullscreen-icon, button[aria-label*="fullscreen" i], button[aria-label*="ecran complet" i], .ytp-fullscreen-button');
+                  if (fsBtn) {
+                    fsBtn.click();
+                    return;
+                  }
+                  var v = getVideo();
+                  if (v) {
+                    if (v.requestFullscreen) v.requestFullscreen().catch(function(){});
+                    else if (v.webkitEnterFullscreen) v.webkitEnterFullscreen();
+                  }
                 },
                 play: function() {
                   var v = getVideo();
