@@ -115,13 +115,13 @@ class MediaControlViewModel(application: Application) : AndroidViewModel(applica
         } else if (!uiState.value.isWebViewLoaded) {
             service.loadSearchOrUrl("")
         }
-        MediaControlService.activeInstance?.setPlayerCompactMode(false)
+        MediaControlService.activeInstance?.setPlayerDisplayMode(PlayerDisplayMode.EXPANDED)
         _displayMode.value = PlayerDisplayMode.EXPANDED
     }
 
     fun collapsePlayer() {
         MediaControlService.activeInstance?.exitNativeFullscreen()
-        MediaControlService.activeInstance?.setPlayerCompactMode(true)
+        MediaControlService.activeInstance?.setPlayerDisplayMode(PlayerDisplayMode.COMPACT)
         _displayMode.value = PlayerDisplayMode.COMPACT
     }
 
@@ -135,9 +135,8 @@ class MediaControlViewModel(application: Application) : AndroidViewModel(applica
         } else if (!uiState.value.isWebViewLoaded) {
             service.loadSearchOrUrl("")
         }
-        MediaControlService.activeInstance?.setPlayerCompactMode(true)
+        MediaControlService.activeInstance?.setPlayerDisplayMode(PlayerDisplayMode.FULLSCREEN)
         _displayMode.value = PlayerDisplayMode.FULLSCREEN
-        MediaControlService.activeInstance?.requestVideoFullscreen()
     }
 
     fun exitFullscreen() {
@@ -147,7 +146,7 @@ class MediaControlViewModel(application: Application) : AndroidViewModel(applica
         } else {
             PlayerDisplayMode.COMPACT
         }
-        MediaControlService.activeInstance?.setPlayerCompactMode(target == PlayerDisplayMode.COMPACT)
+        MediaControlService.activeInstance?.setPlayerDisplayMode(target)
         _displayMode.value = target
     }
 

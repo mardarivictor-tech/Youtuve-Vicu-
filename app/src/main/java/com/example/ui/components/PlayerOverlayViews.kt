@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.ScreenRotation
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -47,17 +49,24 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
@@ -66,6 +75,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.example.R
 import com.example.service.MediaControlService
 import com.example.service.MediaControlUiState
+import com.example.service.PlayerDisplayMode
 import com.example.ui.theme.SmcAccentTeal
 import com.example.ui.theme.SmcAccentTealDark
 import com.example.ui.theme.SmcBackground
@@ -77,11 +87,101 @@ import com.example.ui.theme.SmcTextPrimary
 import com.example.ui.theme.SmcTextSecondary
 
 /**
- * Full-height spacious YouTube browse/search overlay so the user can comfortably
- * browse search results, pick a clip, see what is currently playing, and jump to fullscreen.
+ * Single permanent AndroidView host for [com.example.player.BackgroundYouTubeWebView].
+ *
+ * Because this composable NEVER unmounts or changes parent when switching between
+ * COMPACT, EXPANDED, and FULLSCREEN modes, Chromium never fires onDetachedFromWindow()
+ * and playback continues without interruption or 1-second auto-pause glitches.
  */
 @Composable
-fun ExpandedYouTubeOverlay(
+fun PersistentYouTubeWebViewLayer(
+    displayMode: PlayerDisplayMode,
+    isPageLoading: Boolean,
+    targetRect: IntRect?,
+    isFullscreen: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current
+
+    LaunchedEffect(displayMode) {
+        MediaControlService.activeInstance?.setPlayerDisplayMode(displayMode)
+    }
+
+    val boxModifier = when {
+        isFullscreen -> modifier.fillMaxSize()
+        targetRect != null && targetRect.width > 0 && targetRect.height > 0 -> {
+            val widthDp = with(density) { targetRect.width.toDp() }
+            val heightDp = with(density) { targetRect.height.toDp() }
+            val shape = if (displayMode == PlayerDisplayMode.COMPACT) {
+                RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)
+            } else {
+                RoundedCornerShape(0.dp)
+            }
+            modifier
+                .offset { IntOffset(targetRect.left, targetRect.top) }
+                .size(width = widthDp, height = heightDp)
+                .clip(shape)
+        }
+        else -> modifier.size(1.dp)
+    }
+
+    Box(modifier = boxModifier.background(SmcPlayerBackground)) {
+        var hostContainer by remember { mutableStateOf<FrameLayout?>(null) }
+
+        AndroidView(
+            factory = { ctx ->
+                FrameLayout(ctx).apply {
+                    setBackgroundColor(android.graphics.Color.parseColor("#0A1016"))
+                    hostContainer = this
+                    MediaControlService.activeInstance?.getPlayerWebView()?.attachTo(this)
+                }
+            },
+            update = { container ->
+                hostContainer = container
+                val serviceWebView = MediaControlService.activeInstance?.getPlayerWebView()
+                if (serviceWebView != null && serviceWebView.parent !== container) {
+                    serviceWebView.attachTo(container)
+                }
+            },
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("youtube_webview_container"),
+        )
+
+        // Detach only when Activity leaves composition (never during Expand/Collapse!)
+        DisposableEffect(Unit) {
+            onDispose {
+                val container = hostContainer
+                val serviceWebView = MediaControlService.activeInstance?.getPlayerWebView()
+                if (container != null && serviceWebView != null && serviceWebView.parent === container) {
+                    serviceWebView.detachFromParent()
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = isPageLoading && !isFullscreen,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.TopCenter),
+        ) {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp),
+                color = SmcAccentTeal,
+                trackColor = Color.Transparent,
+            )
+        }
+    }
+}
+
+/**
+ * Full-height spacious YouTube browse/search chrome. The middle slot reports its bounds
+ * to [PersistentYouTubeWebViewLayer] so the exact same live WebView expands in place.
+ */
+@Composable
+fun ExpandedYouTubeChrome(
     state: MediaControlUiState,
     searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
@@ -92,6 +192,7 @@ fun ExpandedYouTubeOverlay(
     onToggleLoop: () -> Unit,
     onEnterFullscreen: () -> Unit,
     onCollapse: () -> Unit,
+    onExpandedSlotPositioned: (LayoutCoordinates) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     BackHandler {
@@ -167,64 +268,15 @@ fun ExpandedYouTubeOverlay(
             }
         }
 
-        // Large spacious WebView host (same live WebView instance — zero reload!)
+        // Measured slot occupied in-place by PersistentYouTubeWebViewLayer
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .background(SmcPlayerBackground),
-        ) {
-            var hostContainer by remember { mutableStateOf<FrameLayout?>(null) }
-
-            AndroidView(
-                factory = { ctx ->
-                    FrameLayout(ctx).apply {
-                        setBackgroundColor(android.graphics.Color.parseColor("#0A1016"))
-                        hostContainer = this
-                        MediaControlService.activeInstance?.getPlayerWebView()?.let { wv ->
-                            wv.setCompactMode(false)
-                            wv.attachTo(this)
-                        }
-                    }
-                },
-                update = { container ->
-                    hostContainer = container
-                    val serviceWebView = MediaControlService.activeInstance?.getPlayerWebView()
-                    if (serviceWebView != null && serviceWebView.parent !== container) {
-                        serviceWebView.setCompactMode(false)
-                        serviceWebView.attachTo(container)
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .testTag("expanded_youtube_webview"),
-            )
-
-            DisposableEffect(Unit) {
-                onDispose {
-                    val container = hostContainer
-                    val serviceWebView = MediaControlService.activeInstance?.getPlayerWebView()
-                    if (container != null && serviceWebView != null && serviceWebView.parent === container) {
-                        serviceWebView.detachFromParent()
-                    }
-                }
-            }
-
-            androidx.compose.animation.AnimatedVisibility(
-                visible = state.isPageLoading,
-                enter = fadeIn(),
-                exit = fadeOut(),
-                modifier = Modifier.align(Alignment.TopCenter),
-            ) {
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(3.dp),
-                    color = SmcAccentTeal,
-                    trackColor = Color.Transparent,
-                )
-            }
-        }
+                .background(SmcPlayerBackground)
+                .onGloballyPositioned(onExpandedSlotPositioned)
+                .testTag("expanded_youtube_webview"),
+        )
 
         // Bottom Now Playing + quick controls + Fullscreen button
         HorizontalDivider(color = SmcCardBorder, thickness = 1.dp)
@@ -320,24 +372,31 @@ fun ExpandedYouTubeOverlay(
 }
 
 /**
- * Edge-to-edge immersive fullscreen overlay supporting both YouTube's native HTML5
- * fullscreen custom view and direct fullscreen video mode, with landscape rotation toggle.
+ * Fullscreen controls & native HTML5 fullscreen host rendered ABOVE [PersistentYouTubeWebViewLayer].
  */
 @Composable
-fun FullscreenVideoOverlay(
+fun FullscreenChromeOverlay(
     isNativeFullscreen: Boolean,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    onClearSearch: () -> Unit,
+    onSubmitSearch: () -> Unit,
     onExitFullscreen: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     var isLandscapeLocked by remember { mutableStateOf(false) }
+    var isSearchBarVisible by remember { mutableStateOf(false) }
 
     BackHandler {
-        onExitFullscreen()
+        if (isSearchBarVisible) {
+            isSearchBarVisible = false
+        } else {
+            onExitFullscreen()
+        }
     }
 
-    // Hide system bars while in fullscreen and restore cleanly on exit
     DisposableEffect(activity) {
         val window = activity?.window
         val controller = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
@@ -351,75 +410,88 @@ fun FullscreenVideoOverlay(
         }
     }
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(Color.Black),
-    ) {
-        var hostContainer by remember { mutableStateOf<FrameLayout?>(null) }
+    Box(modifier = modifier.fillMaxSize()) {
+        if (isNativeFullscreen) {
+            var nativeContainer by remember { mutableStateOf<FrameLayout?>(null) }
+            AndroidView(
+                factory = { ctx ->
+                    FrameLayout(ctx).apply {
+                        setBackgroundColor(android.graphics.Color.BLACK)
+                        nativeContainer = this
+                        MediaControlService.activeInstance?.getPlayerWebView()
+                            ?.attachNativeFullscreenTo(this)
+                    }
+                },
+                update = { container ->
+                    nativeContainer = container
+                    MediaControlService.activeInstance?.getPlayerWebView()
+                        ?.attachNativeFullscreenTo(container)
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("fullscreen_video_container"),
+            )
 
-        AndroidView(
-            factory = { ctx ->
-                FrameLayout(ctx).apply {
-                    setBackgroundColor(android.graphics.Color.BLACK)
-                    hostContainer = this
-                    val wv = MediaControlService.activeInstance?.getPlayerWebView()
-                    if (wv != null) {
-                        if (isNativeFullscreen) {
-                            if (!wv.attachNativeFullscreenTo(this)) {
-                                wv.setCompactMode(true)
-                                wv.attachTo(this)
-                            }
-                        } else {
-                            wv.setCompactMode(true)
-                            wv.attachTo(this)
-                        }
-                    }
-                }
-            },
-            update = { container ->
-                hostContainer = container
-                val wv = MediaControlService.activeInstance?.getPlayerWebView() ?: return@AndroidView
-                if (isNativeFullscreen) {
-                    if (!wv.attachNativeFullscreenTo(container) && wv.parent !== container) {
-                        wv.setCompactMode(true)
-                        wv.attachTo(container)
-                    }
-                } else {
-                    if (wv.parent !== container) {
-                        wv.setCompactMode(true)
-                        wv.attachTo(container)
-                    }
-                }
-            },
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag("fullscreen_video_container"),
-        )
-
-        DisposableEffect(isNativeFullscreen) {
-            onDispose {
-                val container = hostContainer
-                val wv = MediaControlService.activeInstance?.getPlayerWebView()
-                if (container != null && wv != null) {
-                    if (isNativeFullscreen) {
-                        wv.detachNativeFullscreenView()
-                    } else if (wv.parent === container) {
-                        wv.detachFromParent()
+            DisposableEffect(Unit) {
+                onDispose {
+                    val container = nativeContainer
+                    if (container != null) {
+                        MediaControlService.activeInstance?.getPlayerWebView()
+                            ?.detachNativeFullscreenView()
                     }
                 }
             }
         }
 
-        // Unobtrusive top-right floating controls: Rotate + Exit Fullscreen
+        // Top overlay: optional Fullscreen Search Bar + unobtrusive Search / Rotate / Exit buttons
         Row(
             modifier = Modifier
                 .align(Alignment.TopEnd)
+                .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.displayCutout)
-                .padding(14.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (isSearchBarVisible) {
+                YouTubeSearchBar(
+                    query = searchQuery,
+                    onQueryChange = onSearchQueryChange,
+                    onClear = onClearSearch,
+                    onSubmit = {
+                        if (isNativeFullscreen) {
+                            MediaControlService.activeInstance?.exitNativeFullscreen()
+                        }
+                        onSubmitSearch()
+                        isSearchBarVisible = false
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            Surface(
+                onClick = { isSearchBarVisible = !isSearchBarVisible },
+                shape = CircleShape,
+                color = if (isSearchBarVisible) SmcAccentTeal else Color.Black.copy(alpha = 0.62f),
+                border = BorderStroke(
+                    1.dp,
+                    if (isSearchBarVisible) SmcAccentTeal else Color.White.copy(alpha = 0.22f),
+                ),
+                modifier = Modifier
+                    .size(44.dp)
+                    .minimumInteractiveComponentSize()
+                    .testTag("fullscreen_search_button"),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = stringResource(R.string.cd_search_icon),
+                        tint = if (isSearchBarVisible) SmcAccentTealDark else Color.White,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+
             Surface(
                 onClick = {
                     isLandscapeLocked = !isLandscapeLocked

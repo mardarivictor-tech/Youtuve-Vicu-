@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import android.widget.FrameLayout
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
@@ -66,7 +65,6 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -79,6 +77,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -92,9 +92,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import com.example.R
-import com.example.service.MediaControlService
 import com.example.ui.theme.SmcAccentTeal
 import com.example.ui.theme.SmcAccentTealContainer
 import com.example.ui.theme.SmcAccentTealDark
@@ -291,14 +289,13 @@ fun YouTubeSearchBar(
 fun EmbeddedYouTubePlayerCard(
     isServiceRunning: Boolean,
     isWebViewLoaded: Boolean,
-    isHostingWebView: Boolean,
-    isPageLoading: Boolean,
     isPlaying: Boolean,
     currentTitle: String,
     onStartService: () -> Unit,
     onQuickLoad: (String) -> Unit,
     onExpandClick: () -> Unit,
     onFullscreenClick: () -> Unit,
+    onPlayerSlotPositioned: (LayoutCoordinates) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -311,61 +308,10 @@ fun EmbeddedYouTubePlayerCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(16f / 9f),
+                    .aspectRatio(16f / 9f)
+                    .onGloballyPositioned(onPlayerSlotPositioned),
             ) {
-                if (isServiceRunning && isWebViewLoaded && isHostingWebView) {
-                    var hostContainer by remember { mutableStateOf<FrameLayout?>(null) }
-
-                    AndroidView(
-                        factory = { ctx ->
-                            FrameLayout(ctx).apply {
-                                setBackgroundColor(android.graphics.Color.parseColor("#0A1016"))
-                                hostContainer = this
-                                MediaControlService.activeInstance?.getPlayerWebView()?.let { wv ->
-                                    wv.setCompactMode(true)
-                                    wv.attachTo(this)
-                                }
-                            }
-                        },
-                        update = { container ->
-                            hostContainer = container
-                            val serviceWebView = MediaControlService.activeInstance?.getPlayerWebView()
-                            if (serviceWebView != null && serviceWebView.parent !== container) {
-                                serviceWebView.setCompactMode(true)
-                                serviceWebView.attachTo(container)
-                            }
-                        },
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .testTag("youtube_webview_container"),
-                    )
-
-                    // Detach without destroying so background audio keeps playing smoothly
-                    DisposableEffect(isServiceRunning, isWebViewLoaded, isHostingWebView) {
-                        onDispose {
-                            val container = hostContainer
-                            val serviceWebView = MediaControlService.activeInstance?.getPlayerWebView()
-                            if (container != null && serviceWebView != null && serviceWebView.parent === container) {
-                                serviceWebView.detachFromParent()
-                            }
-                        }
-                    }
-
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = isPageLoading,
-                        enter = fadeIn(),
-                        exit = fadeOut(),
-                        modifier = Modifier.align(Alignment.TopCenter),
-                    ) {
-                        LinearProgressIndicator(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(3.dp),
-                            color = SmcAccentTeal,
-                            trackColor = Color.Transparent,
-                        )
-                    }
-                } else if (isServiceRunning && !isWebViewLoaded) {
+                if (isServiceRunning && !isWebViewLoaded) {
                     // Lightweight zero-lag ready state until the user searches or taps to open YouTube
                     Column(
                         modifier = Modifier

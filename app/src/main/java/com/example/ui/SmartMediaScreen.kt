@@ -13,23 +13,34 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.service.PlayerDisplayMode
 import com.example.ui.components.AutomationSystemCard
 import com.example.ui.components.CircularMediaControlsRow
 import com.example.ui.components.EmbeddedYouTubePlayerCard
-import com.example.ui.components.ExpandedYouTubeOverlay
-import com.example.ui.components.FullscreenVideoOverlay
+import com.example.ui.components.ExpandedYouTubeChrome
+import com.example.ui.components.FullscreenChromeOverlay
+import com.example.ui.components.PersistentYouTubeWebViewLayer
 import com.example.ui.components.ServiceControlPillButton
 import com.example.ui.components.SettingsBottomSheet
 import com.example.ui.components.TopHeaderBar
@@ -37,6 +48,7 @@ import com.example.ui.components.VolumeControlCard
 import com.example.ui.components.YouTubeSearchBar
 import com.example.ui.theme.SmcBackground
 import com.example.ui.theme.SmcBackgroundGradientTop
+import kotlin.math.roundToInt
 
 @Composable
 fun SmartMediaScreen(
@@ -53,10 +65,30 @@ fun SmartMediaScreen(
         displayMode == PlayerDisplayMode.FULLSCREEN || state.isNativeFullscreen
     val isExpandedActive =
         !isFullscreenActive && displayMode == PlayerDisplayMode.EXPANDED
-    val isCompactHostingWebView = !isFullscreenActive && !isExpandedActive
 
-    Box(modifier = modifier.fillMaxSize()) {
-        // Main Smart Media Control Dashboard (layout & controls preserved unchanged)
+    var rootCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var compactRect by remember { mutableStateOf<IntRect?>(null) }
+    var expandedRect by remember { mutableStateOf<IntRect?>(null) }
+
+    fun measureInRoot(child: LayoutCoordinates): IntRect? {
+        val root = rootCoords ?: return null
+        if (!root.isAttached || !child.isAttached) return null
+        val pos = root.localPositionOf(child, Offset.Zero)
+        val size = child.size
+        return IntRect(
+            left = pos.x.roundToInt(),
+            top = pos.y.roundToInt(),
+            right = (pos.x + size.width).roundToInt(),
+            bottom = (pos.y + size.height).roundToInt(),
+        )
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .onGloballyPositioned { rootCoords = it },
+    ) {
+        // Layer 1: Main Smart Media Control Dashboard (layout & controls preserved unchanged)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -104,14 +136,15 @@ fun SmartMediaScreen(
                                 EmbeddedYouTubePlayerCard(
                                     isServiceRunning = state.isServiceRunning,
                                     isWebViewLoaded = state.isWebViewLoaded,
-                                    isHostingWebView = isCompactHostingWebView,
-                                    isPageLoading = state.isPageLoading,
                                     isPlaying = state.isPlaying,
                                     currentTitle = state.currentTitle,
                                     onStartService = viewModel::startService,
                                     onQuickLoad = viewModel::loadQuery,
                                     onExpandClick = viewModel::expandPlayer,
                                     onFullscreenClick = viewModel::enterFullscreen,
+                                    onPlayerSlotPositioned = { coords ->
+                                        measureInRoot(coords)?.let { compactRect = it }
+                                    },
                                 )
                                 CircularMediaControlsRow(
                                     isPlaying = state.isPlaying,
@@ -179,14 +212,15 @@ fun SmartMediaScreen(
                         EmbeddedYouTubePlayerCard(
                             isServiceRunning = state.isServiceRunning,
                             isWebViewLoaded = state.isWebViewLoaded,
-                            isHostingWebView = isCompactHostingWebView,
-                            isPageLoading = state.isPageLoading,
                             isPlaying = state.isPlaying,
                             currentTitle = state.currentTitle,
                             onStartService = viewModel::startService,
                             onQuickLoad = viewModel::loadQuery,
                             onExpandClick = viewModel::expandPlayer,
                             onFullscreenClick = viewModel::enterFullscreen,
+                            onPlayerSlotPositioned = { coords ->
+                                measureInRoot(coords)?.let { compactRect = it }
+                            },
                         )
 
                         CircularMediaControlsRow(
@@ -233,9 +267,9 @@ fun SmartMediaScreen(
             }
         }
 
-        // Expanded YouTube Search & Browse Overlay
+        // Layer 2: Expanded or Fullscreen backdrop chrome (sits underneath the single live WebView)
         if (isExpandedActive) {
-            ExpandedYouTubeOverlay(
+            ExpandedYouTubeChrome(
                 state = state,
                 searchQuery = searchQuery,
                 onSearchQueryChange = viewModel::onSearchQueryChange,
@@ -246,13 +280,46 @@ fun SmartMediaScreen(
                 onToggleLoop = viewModel::toggleLoop,
                 onEnterFullscreen = viewModel::enterFullscreen,
                 onCollapse = viewModel::collapsePlayer,
+                onExpandedSlotPositioned = { coords ->
+                    measureInRoot(coords)?.let { expandedRect = it }
+                },
+            )
+        } else if (isFullscreenActive) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black),
             )
         }
 
-        // Immersive Fullscreen Video Overlay
+        // Layer 3: Single Permanent WebView Layer — NEVER detaches when resizing Compact <-> Expanded <-> Fullscreen
+        if (state.isServiceRunning && state.isWebViewLoaded) {
+            PersistentYouTubeWebViewLayer(
+                displayMode = displayMode,
+                isPageLoading = state.isPageLoading,
+                targetRect = if (isExpandedActive) expandedRect else compactRect,
+                isFullscreen = isFullscreenActive,
+            )
+        }
+
+        // Clean status-bar scrim in Compact mode so scrolling the player tucks neatly under the status bar
+        if (!isFullscreenActive && !isExpandedActive) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .windowInsetsTopHeight(WindowInsets.statusBars)
+                    .background(SmcBackgroundGradientTop),
+            )
+        }
+
+        // Layer 4: Fullscreen controls & native HTML5 fullscreen view above the WebView
         if (isFullscreenActive) {
-            FullscreenVideoOverlay(
+            FullscreenChromeOverlay(
                 isNativeFullscreen = state.isNativeFullscreen,
+                searchQuery = searchQuery,
+                onSearchQueryChange = viewModel::onSearchQueryChange,
+                onClearSearch = viewModel::clearSearchQuery,
+                onSubmitSearch = viewModel::submitSearch,
                 onExitFullscreen = viewModel::exitFullscreen,
             )
         }

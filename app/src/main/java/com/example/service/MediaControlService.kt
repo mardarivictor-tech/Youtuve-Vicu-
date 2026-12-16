@@ -182,8 +182,8 @@ class MediaControlService : Service(), BackgroundYouTubeWebView.PlaybackListener
 
     fun getPlayerWebView(): BackgroundYouTubeWebView? = webView
 
-    fun setPlayerCompactMode(compact: Boolean) {
-        webView?.setCompactMode(compact)
+    fun setPlayerDisplayMode(mode: PlayerDisplayMode) {
+        webView?.setDisplayMode(mode)
     }
 
     fun navigateWebViewBack(): Boolean {

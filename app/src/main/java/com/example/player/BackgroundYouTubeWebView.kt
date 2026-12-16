@@ -16,10 +16,11 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import com.example.service.PlayerDisplayMode
 
 /**
  * Custom WebView engineered for uninterrupted background YouTube audio playback,
- * reliable playback across compact/expanded/fullscreen transitions, smooth scrolling,
+ * reliable playback across compact/expanded/fullscreen resizing, smooth scrolling,
  * and native HTML5 fullscreen support.
  */
 @SuppressLint("SetJavaScriptEnabled")
@@ -50,7 +51,7 @@ class BackgroundYouTubeWebView(
     private var loopEnabled: Boolean = false
 
     @Volatile
-    private var compactMode: Boolean = true
+    private var displayMode: PlayerDisplayMode = PlayerDisplayMode.COMPACT
 
     @Volatile
     private var pendingAutoPlay: Boolean = false
@@ -70,12 +71,6 @@ class BackgroundYouTubeWebView(
     private val autoPlayRetryRunnable = Runnable {
         if (!isDestroyedInternal && pendingAutoPlay) {
             evalJs("window.__smc && window.__smc.playOrOpenFirst();")
-        }
-    }
-
-    private val resumeAfterReparentRunnable = Runnable {
-        if (!isDestroyedInternal) {
-            evalJs("window.__smc && window.__smc.resumeIfGuarded();")
         }
     }
 
@@ -183,8 +178,14 @@ class BackgroundYouTubeWebView(
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent?): Boolean {
-        if (event?.action == MotionEvent.ACTION_DOWN || event?.action == MotionEvent.ACTION_MOVE) {
-            parent?.requestDisallowInterceptTouchEvent(true)
+        when (event?.action) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                parent?.requestDisallowInterceptTouchEvent(true)
+            }
+            MotionEvent.ACTION_UP -> {
+                // Let JS distinguish real user taps inside the video from spurious auto-pauses
+                evalJs("window.__smc && window.__smc.markUserTouch();")
+            }
         }
         return super.onTouchEvent(event)
     }
@@ -213,13 +214,6 @@ class BackgroundYouTubeWebView(
             resumeTimers()
             return
         }
-
-        // Preserve playback smoothly across Expanded <-> Compact container switches
-        val shouldKeepPlaying = lastKnownPlaying
-        if (shouldKeepPlaying) {
-            evalJs("window.__smc && window.__smc.armTransitionGuard(2500);")
-        }
-
         currentParent?.removeView(this)
         layoutParams = ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -228,18 +222,10 @@ class BackgroundYouTubeWebView(
         container.addView(this)
         onResume()
         resumeTimers()
-
-        if (shouldKeepPlaying) {
-            mainHandler.removeCallbacks(resumeAfterReparentRunnable)
-            mainHandler.postDelayed(resumeAfterReparentRunnable, 220L)
-        }
     }
 
     fun detachFromParent() {
         val currentParent = parent as? ViewGroup ?: return
-        if (lastKnownPlaying) {
-            evalJs("window.__smc && window.__smc.armTransitionGuard(2500);")
-        }
         currentParent.removeView(this)
     }
 
@@ -275,8 +261,8 @@ class BackgroundYouTubeWebView(
         }
     }
 
-    fun setCompactMode(compact: Boolean) {
-        compactMode = compact
+    fun setDisplayMode(mode: PlayerDisplayMode) {
+        displayMode = mode
         syncLayoutModeToJs()
     }
 
@@ -310,7 +296,6 @@ class BackgroundYouTubeWebView(
             if (lastKnownPlaying) {
                 pendingAutoPlay = false
                 mainHandler.removeCallbacks(autoPlayRetryRunnable)
-                mainHandler.removeCallbacks(resumeAfterReparentRunnable)
                 evalJs("window.__smc && window.__smc.pause();")
             } else {
                 pendingAutoPlay = true
@@ -333,7 +318,6 @@ class BackgroundYouTubeWebView(
         runOnMain {
             pendingAutoPlay = false
             mainHandler.removeCallbacks(autoPlayRetryRunnable)
-            mainHandler.removeCallbacks(resumeAfterReparentRunnable)
             evalJs("window.__smc && window.__smc.pause();")
         }
     }
@@ -345,7 +329,6 @@ class BackgroundYouTubeWebView(
         runOnMain {
             pendingAutoPlay = false
             mainHandler.removeCallbacks(autoPlayRetryRunnable)
-            mainHandler.removeCallbacks(resumeAfterReparentRunnable)
             evalJs("window.__smc && window.__smc.stop();")
         }
     }
@@ -363,7 +346,6 @@ class BackgroundYouTubeWebView(
         keepPlayingInBackground = false
         pendingAutoPlay = false
         mainHandler.removeCallbacks(autoPlayRetryRunnable)
-        mainHandler.removeCallbacks(resumeAfterReparentRunnable)
         runOnMain {
             exitNativeFullscreen()
             detachFromParent()
@@ -389,11 +371,11 @@ class BackgroundYouTubeWebView(
     }
 
     private fun syncLayoutModeToJs() {
-        evalJs("window.__smc && window.__smc.setCompactMode($compactMode);")
+        evalJs("window.__smc && window.__smc.setDisplayMode('${displayMode.name}');")
     }
 
     private fun injectControllerScript() {
-        evalJs(buildControllerScript(loopEnabled, compactMode))
+        evalJs(buildControllerScript(loopEnabled, displayMode.name))
     }
 
     private fun evalJs(script: String) {
@@ -447,7 +429,7 @@ class BackgroundYouTubeWebView(
             "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/131.0.6778.135 Mobile Safari/537.36"
 
-        private fun buildControllerScript(initialLoop: Boolean, initialCompact: Boolean): String = """
+        private fun buildControllerScript(initialLoop: Boolean, initialMode: String): String = """
             (function() {
               try {
                 Object.defineProperty(document, 'hidden', { configurable: true, get: function() { return false; } });
@@ -473,7 +455,8 @@ class BackgroundYouTubeWebView(
                 return p.indexOf('/watch') === 0 || p.indexOf('/shorts') === 0 || p.indexOf('/live') === 0;
               }
 
-              function applyCleanCss(isCompact) {
+              var lastAppliedCss = '';
+              function applyCleanCss(mode) {
                 var styleId = 'smc-clean-youtube-style';
                 var styleEl = document.getElementById(styleId);
                 if (!styleEl) {
@@ -483,28 +466,44 @@ class BackgroundYouTubeWebView(
                 }
                 var css = 'ytm-pivot-bar-renderer { display: none !important; } ' +
                           'body { padding-bottom: 0 !important; } ';
-                if (isCompact && isWatchPage()) {
-                  css += 'ytm-mobile-topbar-renderer, .mobile-topbar-header { display: none !important; } ' +
-                         '#player-container-id, .player-container { top: 0 !important; margin-top: 0 !important; } ' +
-                         'ytm-watch { padding-top: 0 !important; } ';
+                if (mode === 'FULLSCREEN' && isWatchPage()) {
+                  css += 'html, body { background: #000 !important; overflow: hidden !important; margin: 0 !important; padding: 0 !important; } ' +
+                         'ytm-mobile-topbar-renderer, .mobile-topbar-header, ytm-watch-below-the-player, ' +
+                         'ytm-single-column-watch-next-results-renderer, ytm-playlist-panel-renderer, ' +
+                         'ytm-engagement-panel-section-list-renderer, .watch-below-the-player, ytm-playlist-panel-header-renderer { display: none !important; } ' +
+                         '#player-container-id, .player-container { position: fixed !important; top: 0 !important; left: 0 !important; right: 0 !important; bottom: 0 !important; width: 100vw !important; height: 100vh !important; max-height: 100vh !important; background: #000 !important; z-index: 9999 !important; margin: 0 !important; padding: 0 !important; } ' +
+                         '#movie_player, .html5-video-player { width: 100% !important; height: 100% !important; background: #000 !important; } ' +
+                         '#movie_player video, video.html5-main-video { width: 100% !important; height: 100% !important; left: 0 !important; top: 0 !important; object-fit: contain !important; } ';
+                } else if (mode === 'COMPACT' && isWatchPage()) {
+                  css += 'html, body { background: #000 !important; overflow: hidden !important; margin: 0 !important; padding: 0 !important; } ' +
+                         'ytm-mobile-topbar-renderer, .mobile-topbar-header, ytm-playlist-panel-renderer, ' +
+                         'ytm-playlist-panel-header-renderer, .playlist-entrypoint-background, ytm-watch-below-the-player, ' +
+                         'ytm-single-column-watch-next-results-renderer { display: none !important; } ' +
+                         '#player-container-id, .player-container { position: fixed !important; top: 0 !important; left: 0 !important; right: 0 !important; bottom: 0 !important; width: 100vw !important; height: 100vh !important; margin: 0 !important; padding: 0 !important; background: #000 !important; } ' +
+                         '#movie_player, .html5-video-player { width: 100% !important; height: 100% !important; background: #000 !important; } ' +
+                         '#movie_player video, video.html5-main-video { width: 100% !important; height: 100% !important; left: 0 !important; top: 0 !important; object-fit: contain !important; } ';
                 }
-                styleEl.textContent = css;
+                if (css !== lastAppliedCss) {
+                  lastAppliedCss = css;
+                  styleEl.textContent = css;
+                }
               }
 
               if (window.__smc) {
                 window.__smc.setLoop($initialLoop);
-                window.__smc.setCompactMode($initialCompact);
+                window.__smc.setDisplayMode('$initialMode');
                 window.__smc.report(true);
                 return;
               }
 
               var loopState = $initialLoop;
-              var compactState = $initialCompact;
+              var displayMode = '$initialMode';
               var boundVideo = null;
               var lastSignature = '';
               var userPaused = false;
-              var playGuardUntil = 0;
-              var guardRetries = 0;
+              var lastUserTouchMs = 0;
+              var autoResumeCount = 0;
+              var autoResumeWindowStart = 0;
 
               function getVideo() {
                 return document.querySelector('video');
@@ -551,7 +550,6 @@ class BackgroundYouTubeWebView(
               }
 
               function clickNonToggleStartOverlay() {
-                // Only click strictly non-toggle initial play overlays (NEVER click play/pause toggles!)
                 var selectors = [
                   '.ytp-large-play-button',
                   '.ytp-cued-thumbnail-overlay'
@@ -566,12 +564,8 @@ class BackgroundYouTubeWebView(
                 return false;
               }
 
-              function unmuteAndPlay(armGuard) {
+              function unmuteAndPlay() {
                 userPaused = false;
-                if (armGuard) {
-                  playGuardUntil = Date.now() + 2600;
-                  guardRetries = 0;
-                }
                 var mp = getMoviePlayer();
                 if (mp) {
                   try {
@@ -632,15 +626,28 @@ class BackgroundYouTubeWebView(
 
               function handlePause(e) {
                 var v = e.target || getVideo();
-                // Counteract spurious pauses triggered by WebView detach/resize transitions
-                if (!userPaused && Date.now() < playGuardUntil && guardRetries < 4 && v && !v.ended) {
-                  guardRetries++;
-                  setTimeout(function() {
-                    if (!userPaused && v && v.paused && !v.ended) {
-                      unmuteAndPlay(false);
-                    }
-                  }, 120);
+                var now = Date.now();
+                // If user tapped directly inside the WebView right before pause, honor it as manual pause
+                if (now - lastUserTouchMs < 1100) {
+                  userPaused = true;
+                  report(false);
                   return;
+                }
+                // Otherwise, if neither the app nor the user paused, counteract spontaneous YouTube/WebView auto-pauses
+                if (!userPaused && v && !v.ended && isWatchPage()) {
+                  if (now - autoResumeWindowStart > 5000) {
+                    autoResumeWindowStart = now;
+                    autoResumeCount = 0;
+                  }
+                  if (autoResumeCount < 6) {
+                    autoResumeCount++;
+                    setTimeout(function() {
+                      if (!userPaused && v && v.paused && !v.ended) {
+                        unmuteAndPlay();
+                      }
+                    }, 120);
+                    return;
+                  }
                 }
                 report(false);
               }
@@ -670,7 +677,7 @@ class BackgroundYouTubeWebView(
               }
 
               function bindVideoIfNeeded() {
-                applyCleanCss(compactState);
+                applyCleanCss(displayMode);
                 var v = getVideo();
                 if (v && v !== boundVideo) {
                   boundVideo = v;
@@ -693,26 +700,19 @@ class BackgroundYouTubeWebView(
               }
 
               window.__smc = {
+                markUserTouch: function() {
+                  lastUserTouchMs = Date.now();
+                },
                 setLoop: function(enabled) {
                   loopState = !!enabled;
                   var v = getVideo();
                   if (v) v.loop = loopState;
                 },
-                setCompactMode: function(isCompact) {
-                  compactState = !!isCompact;
-                  applyCleanCss(compactState);
-                  if (compactState && isWatchPage()) {
+                setDisplayMode: function(mode) {
+                  displayMode = mode || 'COMPACT';
+                  applyCleanCss(displayMode);
+                  if (displayMode !== 'EXPANDED' && isWatchPage()) {
                     window.scrollTo(0, 0);
-                  }
-                },
-                armTransitionGuard: function(durationMs) {
-                  userPaused = false;
-                  playGuardUntil = Date.now() + (durationMs || 2500);
-                  guardRetries = 0;
-                },
-                resumeIfGuarded: function() {
-                  if (!userPaused && Date.now() < playGuardUntil && !isCurrentlyPlaying()) {
-                    unmuteAndPlay(false);
                   }
                 },
                 enterVideoFullscreen: function() {
@@ -728,20 +728,21 @@ class BackgroundYouTubeWebView(
                   }
                 },
                 play: function() {
-                  unmuteAndPlay(true);
+                  autoResumeCount = 0;
+                  unmuteAndPlay();
                 },
                 playOrOpenFirst: function() {
+                  autoResumeCount = 0;
                   if (isWatchPage()) {
-                    unmuteAndPlay(true);
+                    unmuteAndPlay();
                   } else {
                     if (!openFirstVideoResult()) {
-                      unmuteAndPlay(true);
+                      unmuteAndPlay();
                     }
                   }
                 },
                 pause: function() {
                   userPaused = true;
-                  playGuardUntil = 0;
                   var mp = getMoviePlayer();
                   if (mp && typeof mp.pauseVideo === 'function') {
                     try { mp.pauseVideo(); } catch (_) {}
@@ -770,7 +771,6 @@ class BackgroundYouTubeWebView(
                 },
                 stop: function() {
                   userPaused = true;
-                  playGuardUntil = 0;
                   var mp = getMoviePlayer();
                   if (mp && typeof mp.pauseVideo === 'function') {
                     try { mp.pauseVideo(); } catch (_) {}
