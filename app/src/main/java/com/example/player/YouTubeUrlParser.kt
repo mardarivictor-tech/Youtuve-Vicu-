@@ -78,10 +78,14 @@ object YouTubeUrlParser {
         if (scheme != "http" && scheme != "https") return false
         val host = uri.host?.lowercase().orEmpty()
         return host.endsWith("youtube.com") ||
+            host.endsWith("youtube-nocookie.com") ||
             host.endsWith("youtu.be") ||
             host.endsWith("googlevideo.com") ||
-            host.endsWith("google.com") ||
+            host.endsWith("googleapis.com") ||
+            host.endsWith("ggpht.com") ||
             host.endsWith("gstatic.com") ||
-            host.endsWith("ytimg.com")
+            host.endsWith("ytimg.com") ||
+            host.endsWith("google.com") ||
+            host.contains(".google.")
     }
 }
