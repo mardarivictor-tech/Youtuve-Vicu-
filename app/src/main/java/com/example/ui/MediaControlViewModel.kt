@@ -109,6 +109,7 @@ class MediaControlViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun expandPlayer() {
+        com.example.diagnostics.PlaybackDiagnostics.log("VM", "expandPlayer (from=${_displayMode.value}, loaded=${uiState.value.isWebViewLoaded}, playing=${uiState.value.isPlaying})")
         val service = MediaControlService.activeInstance
         if (service == null) {
             loadQuery("")
@@ -120,12 +121,14 @@ class MediaControlViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun collapsePlayer() {
+        com.example.diagnostics.PlaybackDiagnostics.log("VM", "collapsePlayer (from=${_displayMode.value}, playing=${uiState.value.isPlaying})")
         MediaControlService.activeInstance?.exitNativeFullscreen()
         MediaControlService.activeInstance?.setPlayerDisplayMode(PlayerDisplayMode.COMPACT)
         _displayMode.value = PlayerDisplayMode.COMPACT
     }
 
     fun enterFullscreen() {
+        com.example.diagnostics.PlaybackDiagnostics.log("VM", "enterFullscreen (from=${_displayMode.value}, playing=${uiState.value.isPlaying})")
         if (_displayMode.value != PlayerDisplayMode.FULLSCREEN) {
             modeBeforeFullscreen = _displayMode.value
         }
@@ -140,6 +143,7 @@ class MediaControlViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun exitFullscreen() {
+        com.example.diagnostics.PlaybackDiagnostics.log("VM", "exitFullscreen (to=$modeBeforeFullscreen, playing=${uiState.value.isPlaying})")
         MediaControlService.activeInstance?.exitNativeFullscreen()
         val target = if (modeBeforeFullscreen == PlayerDisplayMode.EXPANDED) {
             PlayerDisplayMode.EXPANDED
@@ -155,6 +159,7 @@ class MediaControlViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun togglePlayPause() {
+        com.example.diagnostics.PlaybackDiagnostics.log("VM", "togglePlayPause (mode=${_displayMode.value}, uiPlaying=${uiState.value.isPlaying})")
         val service = MediaControlService.activeInstance
         if (service != null) {
             service.togglePlayPause()

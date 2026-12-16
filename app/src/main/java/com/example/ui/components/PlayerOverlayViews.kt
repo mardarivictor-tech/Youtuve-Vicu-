@@ -103,6 +103,13 @@ fun PersistentYouTubeWebViewLayer(
 ) {
     val density = LocalDensity.current
 
+    LaunchedEffect(displayMode, isFullscreen, targetRect) {
+        com.example.diagnostics.PlaybackDiagnostics.log(
+            "UI",
+            "WebViewLayer mode=$displayMode fs=$isFullscreen rect=${targetRect?.let { "${it.left},${it.top} ${it.width}x${it.height}" } ?: "null"}",
+        )
+    }
+
     LaunchedEffect(displayMode) {
         MediaControlService.activeInstance?.setPlayerDisplayMode(displayMode)
     }
@@ -130,6 +137,7 @@ fun PersistentYouTubeWebViewLayer(
 
         AndroidView(
             factory = { ctx ->
+                com.example.diagnostics.PlaybackDiagnostics.log("UI", "AndroidView factory created")
                 FrameLayout(ctx).apply {
                     setBackgroundColor(android.graphics.Color.parseColor("#0A1016"))
                     hostContainer = this
@@ -151,6 +159,7 @@ fun PersistentYouTubeWebViewLayer(
         // Detach only when Activity leaves composition (never during Expand/Collapse!)
         DisposableEffect(Unit) {
             onDispose {
+                com.example.diagnostics.PlaybackDiagnostics.log("UI", "PersistentYouTubeWebViewLayer onDispose")
                 val container = hostContainer
                 val serviceWebView = MediaControlService.activeInstance?.getPlayerWebView()
                 if (container != null && serviceWebView != null && serviceWebView.parent === container) {

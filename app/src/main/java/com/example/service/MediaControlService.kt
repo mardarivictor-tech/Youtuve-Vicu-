@@ -73,6 +73,8 @@ class MediaControlService : Service(), BackgroundYouTubeWebView.PlaybackListener
     override fun onCreate() {
         super.onCreate()
         activeInstance = this
+        com.example.diagnostics.PlaybackDiagnostics.init(applicationContext)
+        com.example.diagnostics.PlaybackDiagnostics.log("SVC", "MediaControlService.onCreate")
 
         settingsRepository = SettingsRepository(applicationContext)
         createNotificationChannel()

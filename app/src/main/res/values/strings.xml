@@ -70,6 +70,14 @@
     <string name="settings_open_app_settings">Deschide setările aplicației</string>
     <string name="settings_reload_youtube">Reîncarcă pagina YouTube</string>
     <string name="settings_close">Închide</string>
+    <string name="settings_diag_title">JURNAL DIAGNOSTIC (FIȘIER ERORI)</string>
+    <string name="settings_diag_empty">Nicio înregistrare încă. Redă un clip și apasă Micșorează pentru a înregistra exact ce se întâmplă.</string>
+    <string name="settings_diag_copy">Copiază</string>
+    <string name="settings_diag_copied">Copiat!</string>
+    <string name="settings_diag_save_file">Salvează .txt</string>
+    <string name="settings_diag_share">Trimite</string>
+    <string name="settings_diag_clear">Șterge</string>
+    <string name="settings_diag_saved_toast">Fișier log salvat!</string>
 
     <!-- Notification -->
     <string name="notification_channel_name">Redare Media în Fundal</string>
