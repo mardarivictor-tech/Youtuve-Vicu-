@@ -149,6 +149,15 @@ class BackgroundYouTubeWebView(
                 super.onPageStarted(view, url, favicon)
                 if (!url.isNullOrBlank()) lastKnownUrl = url
                 listener.onLoadingChanged(true, url.orEmpty())
+                injectControllerScript()
+            }
+
+            override fun onPageCommitVisible(view: WebView?, url: String?) {
+                super.onPageCommitVisible(view, url)
+                if (!url.isNullOrBlank()) lastKnownUrl = url
+                injectControllerScript()
+                syncLoopStateToJs()
+                syncLayoutModeToJs()
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
@@ -181,10 +190,6 @@ class BackgroundYouTubeWebView(
         when (event?.action) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
                 parent?.requestDisallowInterceptTouchEvent(true)
-            }
-            MotionEvent.ACTION_UP -> {
-                // Let JS distinguish real user taps inside the video from spurious auto-pauses
-                evalJs("window.__smc && window.__smc.markUserTouch();")
             }
         }
         return super.onTouchEvent(event)
@@ -263,7 +268,13 @@ class BackgroundYouTubeWebView(
 
     fun setDisplayMode(mode: PlayerDisplayMode) {
         displayMode = mode
-        syncLayoutModeToJs()
+        runOnMain {
+            if (!isDestroyedInternal) {
+                onResume()
+                resumeTimers()
+                evalJs("window.__smc && window.__smc.setDisplayMode('${mode.name}');")
+            }
+        }
     }
 
     fun navigateBackIfPossible(): Boolean {
@@ -283,6 +294,7 @@ class BackgroundYouTubeWebView(
             if (!isDestroyedInternal) {
                 onResume()
                 resumeTimers()
+                evalJs("window.__smc && window.__smc.prepareNavigation();")
                 loadUrl(resolved)
             }
         }
@@ -436,11 +448,12 @@ class BackgroundYouTubeWebView(
                 Object.defineProperty(document, 'visibilityState', { configurable: true, get: function() { return 'visible'; } });
                 Object.defineProperty(document, 'webkitHidden', { configurable: true, get: function() { return false; } });
                 Object.defineProperty(document, 'webkitVisibilityState', { configurable: true, get: function() { return 'visible'; } });
+                document.hasFocus = function() { return true; };
               } catch (e) {}
 
               if (!window.__smcVisibilityGuarded) {
                 window.__smcVisibilityGuarded = true;
-                ['visibilitychange', 'webkitvisibilitychange', 'pagehide', 'freeze'].forEach(function(evt) {
+                ['visibilitychange', 'webkitvisibilitychange', 'pagehide', 'freeze', 'blur'].forEach(function(evt) {
                   window.addEventListener(evt, function(e) {
                     e.stopImmediatePropagation();
                   }, true);
@@ -450,9 +463,49 @@ class BackgroundYouTubeWebView(
                 });
               }
 
+              // Track ONLY real human finger touches inside WebView synchronously in capture phase
+              if (!window.__smcTouchGuarded) {
+                window.__smcTouchGuarded = true;
+                window.__smcLastTouchMs = 0;
+                ['touchstart', 'pointerdown', 'click'].forEach(function(evt) {
+                  document.addEventListener(evt, function(e) {
+                    if (e && e.isTrusted) {
+                      window.__smcLastTouchMs = Date.now();
+                    }
+                  }, true);
+                });
+              }
+
+              // Block YouTube JS from spontaneously calling video.pause() on resize / compact mode / background
+              if (typeof HTMLMediaElement !== 'undefined' && !HTMLMediaElement.prototype.__smcNativePause) {
+                HTMLMediaElement.prototype.__smcNativePause = HTMLMediaElement.prototype.pause;
+                HTMLMediaElement.prototype.pause = function() {
+                  var now = Date.now();
+                  var inModeTransition = now < (window.__smcModeTransitionUntil || 0);
+                  var recentTrustedTouch = !inModeTransition && (now - (window.__smcLastTouchMs || 0) < 900);
+                  if (
+                    window.__smcAllowPause ||
+                    window.__smcUserPaused ||
+                    !window.__smcWantPlaying ||
+                    recentTrustedTouch ||
+                    this.ended ||
+                    this.readyState === 0
+                  ) {
+                    return HTMLMediaElement.prototype.__smcNativePause.apply(this, arguments);
+                  }
+                  // Swallow spontaneous YouTube auto-pause!
+                  return undefined;
+                };
+              }
+
               function isWatchPage() {
                 var p = window.location.pathname || '';
                 return p.indexOf('/watch') === 0 || p.indexOf('/shorts') === 0 || p.indexOf('/live') === 0;
+              }
+
+              function isStandardWatchPage() {
+                var p = window.location.pathname || '';
+                return p.indexOf('/watch') === 0 || p.indexOf('/live') === 0;
               }
 
               var lastAppliedCss = '';
@@ -466,23 +519,27 @@ class BackgroundYouTubeWebView(
                 }
                 var css = 'ytm-pivot-bar-renderer { display: none !important; } ' +
                           'body { padding-bottom: 0 !important; } ';
-                if (mode === 'FULLSCREEN' && isWatchPage()) {
-                  css += 'html, body { background: #000 !important; overflow: hidden !important; margin: 0 !important; padding: 0 !important; } ' +
-                         'ytm-mobile-topbar-renderer, .mobile-topbar-header, ytm-watch-below-the-player, ' +
-                         'ytm-single-column-watch-next-results-renderer, ytm-playlist-panel-renderer, ' +
-                         'ytm-engagement-panel-section-list-renderer, .watch-below-the-player, ytm-playlist-panel-header-renderer { display: none !important; } ' +
-                         '#player-container-id, .player-container { position: fixed !important; top: 0 !important; left: 0 !important; right: 0 !important; bottom: 0 !important; width: 100vw !important; height: 100vh !important; max-height: 100vh !important; background: #000 !important; z-index: 9999 !important; margin: 0 !important; padding: 0 !important; } ' +
-                         '#movie_player, .html5-video-player { width: 100% !important; height: 100% !important; background: #000 !important; } ' +
-                         '#movie_player video, video.html5-main-video { width: 100% !important; height: 100% !important; left: 0 !important; top: 0 !important; object-fit: contain !important; } ';
-                } else if (mode === 'COMPACT' && isWatchPage()) {
-                  css += 'html, body { background: #000 !important; overflow: hidden !important; margin: 0 !important; padding: 0 !important; } ' +
-                         'ytm-mobile-topbar-renderer, .mobile-topbar-header, ytm-playlist-panel-renderer, ' +
-                         'ytm-playlist-panel-header-renderer, .playlist-entrypoint-background, ytm-watch-below-the-player, ' +
-                         'ytm-single-column-watch-next-results-renderer { display: none !important; } ' +
-                         '#player-container-id, .player-container { position: fixed !important; top: 0 !important; left: 0 !important; right: 0 !important; bottom: 0 !important; width: 100vw !important; height: 100vh !important; margin: 0 !important; padding: 0 !important; background: #000 !important; } ' +
-                         '#movie_player, .html5-video-player { width: 100% !important; height: 100% !important; background: #000 !important; } ' +
-                         '#movie_player video, video.html5-main-video { width: 100% !important; height: 100% !important; left: 0 !important; top: 0 !important; object-fit: contain !important; } ';
+
+                if (mode === 'COMPACT' && isStandardWatchPage()) {
+                  // Hide ONLY header & below-player clutter so YouTube's OWN responsive 16:9 video fills our 16:9 box naturally (zero black-screen risk)
+                  css += 'html, body { background: #0B1117 !important; overflow: hidden !important; margin: 0 !important; padding: 0 !important; } ' +
+                         'ytm-mobile-topbar-renderer, .mobile-topbar-header, ytm-header-bar, ' +
+                         'ytm-watch-below-the-player, ytm-single-column-watch-next-results-renderer, ' +
+                         'ytm-playlist-panel-renderer, ytm-playlist-panel-header-renderer, .playlist-entrypoint-background { display: none !important; } ' +
+                         'ytm-app, .page-container { padding-top: 0 !important; margin-top: 0 !important; } ' +
+                         '#player-container-id { top: 0 !important; margin-top: 0 !important; } ';
+                } else if (mode === 'FULLSCREEN' && isStandardWatchPage() && document.querySelector('#player-container-id video')) {
+                  // Use strictly viewport units (vw/vh) — NEVER percentage heights that can collapse to 0px!
+                  css += 'html, body { background: #000 !important; overflow: hidden !important; margin: 0 !important; padding: 0 !important; width: 100vw !important; height: 100vh !important; } ' +
+                         'ytm-mobile-topbar-renderer, .mobile-topbar-header, ytm-header-bar, ' +
+                         'ytm-watch-below-the-player, ytm-single-column-watch-next-results-renderer, ' +
+                         'ytm-playlist-panel-renderer, ytm-playlist-panel-header-renderer, ' +
+                         'ytm-engagement-panel-section-list-renderer, .watch-below-the-player { display: none !important; } ' +
+                         '#player-container-id { position: fixed !important; top: 0 !important; left: 0 !important; width: 100vw !important; height: 100vh !important; max-height: 100vh !important; background: #000 !important; margin: 0 !important; padding: 0 !important; } ' +
+                         '#player, #player-api, #movie_player, .html5-video-player, .html5-video-container { width: 100vw !important; height: 100vh !important; max-width: 100vw !important; max-height: 100vh !important; top: 0 !important; left: 0 !important; margin: 0 !important; padding: 0 !important; } ' +
+                         '#movie_player video, video.html5-main-video { position: fixed !important; top: 0 !important; left: 0 !important; width: 100vw !important; height: 100vh !important; max-width: 100vw !important; max-height: 100vh !important; object-fit: contain !important; visibility: visible !important; opacity: 1 !important; } ';
                 }
+
                 if (css !== lastAppliedCss) {
                   lastAppliedCss = css;
                   styleEl.textContent = css;
@@ -500,10 +557,12 @@ class BackgroundYouTubeWebView(
               var displayMode = '$initialMode';
               var boundVideo = null;
               var lastSignature = '';
-              var userPaused = false;
-              var lastUserTouchMs = 0;
-              var autoResumeCount = 0;
-              var autoResumeWindowStart = 0;
+              var lastResumeAttemptMs = 0;
+              var lastObservedHref = window.location.href || '';
+              window.__smcUserPaused = false;
+              window.__smcWantPlaying = false;
+              window.__smcAllowPause = false;
+              window.__smcModeTransitionUntil = 0;
 
               function getVideo() {
                 return document.querySelector('video');
@@ -565,7 +624,10 @@ class BackgroundYouTubeWebView(
               }
 
               function unmuteAndPlay() {
-                userPaused = false;
+                window.__smcUserPaused = false;
+                window.__smcWantPlaying = true;
+                window.__smcAllowPause = false;
+
                 var mp = getMoviePlayer();
                 if (mp) {
                   try {
@@ -627,27 +689,33 @@ class BackgroundYouTubeWebView(
               function handlePause(e) {
                 var v = e.target || getVideo();
                 var now = Date.now();
-                // If user tapped directly inside the WebView right before pause, honor it as manual pause
-                if (now - lastUserTouchMs < 1100) {
-                  userPaused = true;
+                var inModeTransition = now < (window.__smcModeTransitionUntil || 0);
+                var recentTrustedTouch = !inModeTransition && (now - (window.__smcLastTouchMs || 0) < 900);
+
+                if (window.__smcAllowPause || window.__smcUserPaused) {
                   report(false);
                   return;
                 }
-                // Otherwise, if neither the app nor the user paused, counteract spontaneous YouTube/WebView auto-pauses
-                if (!userPaused && v && !v.ended && isWatchPage()) {
-                  if (now - autoResumeWindowStart > 5000) {
-                    autoResumeWindowStart = now;
-                    autoResumeCount = 0;
-                  }
-                  if (autoResumeCount < 6) {
-                    autoResumeCount++;
+                if (recentTrustedTouch) {
+                  window.__smcUserPaused = true;
+                  window.__smcWantPlaying = false;
+                  report(false);
+                  return;
+                }
+                // Counteract any Chromium-level or unexpected pause while user wants playback active
+                if (window.__smcWantPlaying && v && !v.ended && isWatchPage()) {
+                  if (now - lastResumeAttemptMs >= 300) {
+                    lastResumeAttemptMs = now;
                     setTimeout(function() {
-                      if (!userPaused && v && v.paused && !v.ended) {
-                        unmuteAndPlay();
+                      if (window.__smcWantPlaying && !window.__smcUserPaused && v && v.paused && !v.ended) {
+                        try {
+                          var p = v.play();
+                          if (p && p.catch) p.catch(function(){});
+                        } catch (_) {}
                       }
                     }, 120);
-                    return;
                   }
+                  return;
                 }
                 report(false);
               }
@@ -662,6 +730,8 @@ class BackgroundYouTubeWebView(
                   v.currentTime = 0;
                   var p = v.play();
                   if (p && p.catch) p.catch(function(){});
+                } else {
+                  window.__smcWantPlaying = false;
                 }
                 report(true);
               }
@@ -677,13 +747,28 @@ class BackgroundYouTubeWebView(
               }
 
               function bindVideoIfNeeded() {
+                var currentHref = window.location.href || '';
+                if (currentHref !== lastObservedHref) {
+                  lastObservedHref = currentHref;
+                  if (isWatchPage()) {
+                    window.__smcUserPaused = false;
+                  }
+                }
+
                 applyCleanCss(displayMode);
                 var v = getVideo();
                 if (v && v !== boundVideo) {
                   boundVideo = v;
                   v.loop = loopState;
                   v.addEventListener('play', function() {
-                    userPaused = false;
+                    window.__smcUserPaused = false;
+                    window.__smcWantPlaying = true;
+                    window.__smcAllowPause = false;
+                    report(false);
+                  });
+                  v.addEventListener('playing', function() {
+                    window.__smcUserPaused = false;
+                    window.__smcWantPlaying = true;
                     report(false);
                   });
                   v.addEventListener('pause', handlePause);
@@ -693,6 +778,17 @@ class BackgroundYouTubeWebView(
                   report(false);
                 } else if (v) {
                   if (v.loop !== loopState) v.loop = loopState;
+                  // Gentle watchdog if playback was interrupted externally while user still wants playback
+                  if (window.__smcWantPlaying && !window.__smcUserPaused && isWatchPage() && v.paused && !v.ended && v.readyState >= 2) {
+                    var now = Date.now();
+                    if (now - lastResumeAttemptMs >= 800) {
+                      lastResumeAttemptMs = now;
+                      try {
+                        var p = v.play();
+                        if (p && p.catch) p.catch(function(){});
+                      } catch (_) {}
+                    }
+                  }
                   report(false);
                 } else {
                   report(false);
@@ -700,8 +796,10 @@ class BackgroundYouTubeWebView(
               }
 
               window.__smc = {
-                markUserTouch: function() {
-                  lastUserTouchMs = Date.now();
+                prepareNavigation: function() {
+                  window.__smcAllowPause = true;
+                  window.__smcWantPlaying = false;
+                  setTimeout(function() { window.__smcAllowPause = false; }, 600);
                 },
                 setLoop: function(enabled) {
                   loopState = !!enabled;
@@ -709,10 +807,29 @@ class BackgroundYouTubeWebView(
                   if (v) v.loop = loopState;
                 },
                 setDisplayMode: function(mode) {
+                  var prevMode = displayMode;
                   displayMode = mode || 'COMPACT';
+                  if (prevMode !== displayMode) {
+                    // Prevent a prior tap in Expanded/Compact from being misclassified as a manual pause during resize
+                    window.__smcLastTouchMs = 0;
+                    window.__smcModeTransitionUntil = Date.now() + 2500;
+                    var v = getVideo();
+                    if (v && !v.paused && !v.ended) {
+                      window.__smcWantPlaying = true;
+                      window.__smcUserPaused = false;
+                    }
+                  }
                   applyCleanCss(displayMode);
-                  if (displayMode !== 'EXPANDED' && isWatchPage()) {
+                  if (displayMode !== 'EXPANDED' && isStandardWatchPage()) {
                     window.scrollTo(0, 0);
+                  }
+                  if (window.__smcWantPlaying && !window.__smcUserPaused && isWatchPage()) {
+                    setTimeout(function() {
+                      var vid = getVideo();
+                      if (vid && vid.paused && !vid.ended && window.__smcWantPlaying && !window.__smcUserPaused) {
+                        unmuteAndPlay();
+                      }
+                    }, 220);
                   }
                 },
                 enterVideoFullscreen: function() {
@@ -728,11 +845,9 @@ class BackgroundYouTubeWebView(
                   }
                 },
                 play: function() {
-                  autoResumeCount = 0;
                   unmuteAndPlay();
                 },
                 playOrOpenFirst: function() {
-                  autoResumeCount = 0;
                   if (isWatchPage()) {
                     unmuteAndPlay();
                   } else {
@@ -742,14 +857,25 @@ class BackgroundYouTubeWebView(
                   }
                 },
                 pause: function() {
-                  userPaused = true;
+                  window.__smcUserPaused = true;
+                  window.__smcWantPlaying = false;
+                  window.__smcAllowPause = true;
                   var mp = getMoviePlayer();
                   if (mp && typeof mp.pauseVideo === 'function') {
                     try { mp.pauseVideo(); } catch (_) {}
                   }
                   var v = getVideo();
-                  if (v) v.pause();
-                  setTimeout(function() { report(true); }, 180);
+                  if (v) {
+                    if (HTMLMediaElement.prototype.__smcNativePause) {
+                      HTMLMediaElement.prototype.__smcNativePause.call(v);
+                    } else {
+                      v.pause();
+                    }
+                  }
+                  setTimeout(function() {
+                    window.__smcAllowPause = false;
+                    report(true);
+                  }, 250);
                 },
                 togglePlayPause: function() {
                   if (isCurrentlyPlaying()) {
@@ -770,23 +896,32 @@ class BackgroundYouTubeWebView(
                   report(true);
                 },
                 stop: function() {
-                  userPaused = true;
+                  window.__smcUserPaused = true;
+                  window.__smcWantPlaying = false;
+                  window.__smcAllowPause = true;
                   var mp = getMoviePlayer();
                   if (mp && typeof mp.pauseVideo === 'function') {
                     try { mp.pauseVideo(); } catch (_) {}
                   }
                   var v = getVideo();
                   if (v) {
-                    v.pause();
+                    if (HTMLMediaElement.prototype.__smcNativePause) {
+                      HTMLMediaElement.prototype.__smcNativePause.call(v);
+                    } else {
+                      v.pause();
+                    }
                     v.currentTime = 0;
                   }
-                  setTimeout(function() { report(true); }, 180);
+                  setTimeout(function() {
+                    window.__smcAllowPause = false;
+                    report(true);
+                  }, 250);
                 },
                 report: report
               };
 
               bindVideoIfNeeded();
-              setInterval(bindVideoIfNeeded, 2000);
+              setInterval(bindVideoIfNeeded, 1500);
             })();
         """.trimIndent()
     }

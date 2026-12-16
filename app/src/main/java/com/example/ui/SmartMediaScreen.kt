@@ -297,7 +297,7 @@ fun SmartMediaScreen(
             PersistentYouTubeWebViewLayer(
                 displayMode = displayMode,
                 isPageLoading = state.isPageLoading,
-                targetRect = if (isExpandedActive) expandedRect else compactRect,
+                targetRect = if (isExpandedActive) (expandedRect ?: compactRect) else compactRect,
                 isFullscreen = isFullscreenActive,
             )
         }

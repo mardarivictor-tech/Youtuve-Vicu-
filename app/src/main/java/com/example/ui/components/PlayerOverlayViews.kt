@@ -122,7 +122,7 @@ fun PersistentYouTubeWebViewLayer(
                 .size(width = widthDp, height = heightDp)
                 .clip(shape)
         }
-        else -> modifier.size(1.dp)
+        else -> modifier.fillMaxSize()
     }
 
     Box(modifier = boxModifier.background(SmcPlayerBackground)) {
@@ -472,10 +472,10 @@ fun FullscreenChromeOverlay(
             Surface(
                 onClick = { isSearchBarVisible = !isSearchBarVisible },
                 shape = CircleShape,
-                color = if (isSearchBarVisible) SmcAccentTeal else Color.Black.copy(alpha = 0.62f),
+                color = if (isSearchBarVisible) SmcAccentTeal else SmcCardSurface.copy(alpha = 0.90f),
                 border = BorderStroke(
                     1.dp,
-                    if (isSearchBarVisible) SmcAccentTeal else Color.White.copy(alpha = 0.22f),
+                    if (isSearchBarVisible) SmcAccentTeal else SmcAccentTeal.copy(alpha = 0.65f),
                 ),
                 modifier = Modifier
                     .size(44.dp)
@@ -486,7 +486,7 @@ fun FullscreenChromeOverlay(
                     Icon(
                         imageVector = Icons.Rounded.Search,
                         contentDescription = stringResource(R.string.cd_search_icon),
-                        tint = if (isSearchBarVisible) SmcAccentTealDark else Color.White,
+                        tint = if (isSearchBarVisible) SmcAccentTealDark else SmcAccentTeal,
                         modifier = Modifier.size(20.dp),
                     )
                 }
@@ -502,8 +502,8 @@ fun FullscreenChromeOverlay(
                     }
                 },
                 shape = CircleShape,
-                color = Color.Black.copy(alpha = 0.62f),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                color = SmcCardSurface.copy(alpha = 0.90f),
+                border = BorderStroke(1.dp, SmcCardBorder),
                 modifier = Modifier
                     .size(44.dp)
                     .minimumInteractiveComponentSize()
@@ -522,7 +522,7 @@ fun FullscreenChromeOverlay(
             Surface(
                 onClick = onExitFullscreen,
                 shape = RoundedCornerShape(50),
-                color = Color.Black.copy(alpha = 0.62f),
+                color = SmcCardSurface.copy(alpha = 0.90f),
                 border = BorderStroke(1.dp, SmcAccentTeal.copy(alpha = 0.65f)),
                 modifier = Modifier
                     .size(44.dp)
